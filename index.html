@@ -510,15 +510,29 @@
             </div>
           </div>
 
-          <div class="manual-controls-bar">
-            <span><kbd>Click / Drag</kbd> Plot vertices</span>
-            <span><kbd>Right-Click</kbd> / <kbd>Z</kbd> Undo</span>
-            <span><kbd>P</kbd> Switch pole</span>
-            <span><kbd>H</kbd> Folio hint</span>
-            <span><kbd>WASD / Arrows</kbd> Move cursor</span>
-            <span><kbd>Space / Enter</kbd> Place peg</span>
-            <span><kbd>R</kbd> Clear loop</span>
-            <span><kbd>M</kbd> Mute</span>
+          <div class="controls-guide-panel" id="controls-guide">
+            <div class="cg-header">
+              <div class="cg-tabs" role="tablist" aria-label="Control Categories">
+                <button class="cg-tab active" data-cg="all">All Controls</button>
+                <button class="cg-tab" data-cg="pointer">Mouse &amp; Touch</button>
+                <button class="cg-tab" data-cg="keyboard">Keyboard</button>
+                <button class="cg-tab" data-cg="marimba">Marimba &amp; View</button>
+              </div>
+              <span id="cg-live-readout" class="cg-live-readout">Click any chip or press a key to preview</span>
+            </div>
+            <div class="manual-controls-bar" id="manual-controls-list">
+              <button type="button" class="ctrl-chip" data-cg="pointer" data-desc="Click or drag across brass pegs to trace edges; click the gold start peg to close."><kbd>Click / Drag</kbd> Trace &amp; Close</button>
+              <button type="button" class="ctrl-chip" data-cg="pointer" data-desc="Drag any vertex on a closed loop to reshape, or click edge + to insert a vertex."><kbd>Drag Vertex / +</kbd> Edit Shape</button>
+              <button type="button" class="ctrl-chip" data-cg="pointer" data-desc="Scroll wheel zooms anchored at cursor; drag empty space or Shift+Drag to pan."><kbd>Wheel / Pan</kbd> Zoom &amp; Pan</button>
+              <button type="button" class="ctrl-chip" data-cg="pointer" data-desc="Double-click empty board or press 0 / Home to reset the camera view."><kbd>Dbl-Click / 0</kbd> Reset View</button>
+              <button type="button" class="ctrl-chip" data-cg="keyboard" data-desc="Move the grid cursor or nudge the currently selected anchor vertex."><kbd>WASD / Arrows</kbd> Move / Nudge</button>
+              <button type="button" class="ctrl-chip" data-cg="keyboard" data-desc="Place a peg at the cursor, or press C to seal &amp; confirm the boundary."><kbd>Space / Enter / C</kbd> Place / Confirm</button>
+              <button type="button" class="ctrl-chip" data-cg="keyboard" data-desc="Cycle through traced vertices (Tab / Shift+Tab) and Delete to remove one."><kbd>Tab / Del</kbd> Select / Delete</button>
+              <button type="button" class="ctrl-chip" data-cg="keyboard" data-desc="Right-click or Z undoes the last vertex; R clears the active trace."><kbd>Z / R</kbd> Undo / Clear</button>
+              <button type="button" class="ctrl-chip" data-cg="marimba" data-desc="Toggle the 20-key Musical Command Keyboard (K) or audition target chord (Q)."><kbd>K / Q</kbd> Marimba / Chord</button>
+              <button type="button" class="ctrl-chip" data-cg="marimba" data-desc="Switch brass pole socket (P), animate planimeter sweep (T), or open Math (I)."><kbd>P / T / I</kbd> Pole / Sweep / Math</button>
+              <button type="button" class="ctrl-chip" data-cg="marimba" data-desc="Show folio hint (H), toggle audio mute (M), or pause/resume (Esc)."><kbd>H / M / Esc</kbd> Hint / Mute / Pause</button>
+            </div>
           </div>
 
           <div class="panel-actions-row">

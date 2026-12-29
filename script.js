@@ -4480,10 +4480,21 @@
       this.lastPanScreen = { x: 0, y: 0 };
       this.activeTouches = new Map();
       this.lastPinchDist = 0;
+      this.activePointerId = null;
       this.draggingVertexIdx = -1;
       this.vertexMovedDuringDrag = false;
+      this.actionCooldowns = new Map();
 
       this.bindEvents();
+    }
+
+    /** Debounce / cooldown guard to prevent double-triggers or key-repeat spam */
+    canTriggerAction(tag, cooldownMs = 110) {
+      const now = performance.now();
+      const prev = this.actionCooldowns.get(tag) || 0;
+      if (now - prev < cooldownMs) return false;
+      this.actionCooldowns.set(tag, now);
+      return true;
     }
 
     setPanMode(enabled) {
@@ -4506,7 +4517,12 @@
 
     screenPos(clientX, clientY) {
       const rect = this.canvas.getBoundingClientRect();
-      return { x: clientX - rect.left, y: clientY - rect.top };
+      const scaleX = rect.width > 0 ? (this.camera.viewW / rect.width) : 1;
+      const scaleY = rect.height > 0 ? (this.camera.viewH / rect.height) : 1;
+      return {
+        x: (clientX - rect.left) * scaleX,
+        y: (clientY - rect.top) * scaleY
+      };
     }
 
     pointerToGrid(clientX, clientY) {
@@ -4613,6 +4629,11 @@
         if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
         st.audio.unlock();
 
+        // Guard against simultaneous conflicting mouse buttons while a drag/pan is active
+        if (this.activePointerId !== null && e.pointerId !== this.activePointerId && e.pointerType !== 'touch') {
+          return;
+        }
+
         const sp = this.screenPos(e.clientX, e.clientY);
         if (e.pointerType === 'touch') {
           this.activeTouches.set(e.pointerId, sp);
@@ -4620,9 +4641,11 @@
             const pts = [...this.activeTouches.values()];
             this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
             st.isDragging = false;
+            this.draggingVertexIdx = -1;
             return;
           }
         }
+        this.activePointerId = e.pointerId;
 
         // Middle-click, Shift+Left, or Pan Tool mode pans immediately anywhere
         if (e.button === 1 || (e.button === 0 && (e.shiftKey || this.panMode))) {
@@ -4796,6 +4819,9 @@
           this.activeTouches.delete(e.pointerId);
           if (this.activeTouches.size < 2) this.lastPinchDist = 0;
         }
+        if (!e || e.pointerId === this.activePointerId) {
+          this.activePointerId = null;
+        }
         if (this.isPanning && (!e || e.pointerId === this.panPointerId)) {
           this.isPanning = false;
           this.panPointerId = null;
@@ -4814,17 +4840,28 @@
       };
       this.canvas.addEventListener('pointerup', endDrag);
       this.canvas.addEventListener('pointercancel', endDrag);
+      window.addEventListener('blur', () => endDrag(null));
 
       // Keyboard navigation & shortcuts
       window.addEventListener('keydown', e => {
         const st = this.state;
         const key = e.key.toLowerCase();
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+        if ((tag === 'input' || tag === 'select' || tag === 'textarea') && key !== 'escape') {
+          return;
+        }
 
-        if (key === 'm') {
+        // Interactive Controls Guide live key preview when Instructions is open
+        if (st.mode === 'INSTRUCTIONS' && st.ui.cgLiveReadout) {
+          const pretty = e.key === ' ' ? 'Space' : e.key;
+          st.ui.cgLiveReadout.textContent = `Key detected: "${pretty}"`;
+        }
+
+        if (key === 'm' && !e.repeat) {
           st.toggleMute();
           return;
         }
-        if (key === 'escape') {
+        if (key === 'escape' && !e.repeat) {
           if (st.mode === 'PLAYING' || st.mode === 'FREEPLAY' || st.mode === 'PAUSED') {
             st.togglePause();
           } else if (st.mode === 'INSTRUCTIONS' || st.mode === 'SETTINGS' || st.mode === 'LEVEL_SELECT') {
@@ -4844,36 +4881,51 @@
         }
         if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
 
-        if (key === 'k') {
+        if (key === 'k' && !e.repeat && this.canTriggerAction('drawer_k', 120)) {
           st.toggleMarimbaDrawer();
           return;
         }
-        if (key === 'i') {
+        if (key === 'i' && !e.repeat && this.canTriggerAction('drawer_i', 120)) {
           st.toggleInspectorDrawer();
           return;
         }
-        if (key === 't') {
+        if (key === 'q' && !e.repeat && this.canTriggerAction('audition_q', 180)) {
+          st.auditionMissionChord();
+          return;
+        }
+        if (key === 't' && !e.repeat && this.canTriggerAction('sweep_t', 180)) {
           st.startBoundarySweep();
+          return;
+        }
+        if (key === 'c' && !e.repeat && this.canTriggerAction('confirm_c', 160)) {
+          e.preventDefault();
+          if (st.closed) {
+            st.onLoopClosed();
+          } else if (st.vertices.length >= 3) {
+            st.handlePegClick({ x: st.vertices[0].x, y: st.vertices[0].y });
+          } else {
+            st.fx.spawnLabel(st.cursorGrid.x, st.cursorGrid.y, 'Need 3+ pegs', '#f2cf7e', 0.9);
+          }
           return;
         }
 
         if (key === 'tab') {
           e.preventDefault();
           st.cycleSelectedVertex(e.shiftKey ? -1 : 1);
-        } else if (key === 'delete') {
+        } else if (key === 'delete' && !e.repeat) {
           e.preventDefault();
           st.deleteSelectedVertex();
-        } else if (key === 'z' || key === 'backspace') {
+        } else if ((key === 'z' || key === 'backspace') && this.canTriggerAction('undo', 70)) {
           e.preventDefault();
           if (st.selectedVertex >= 0 && st.closed) st.deleteSelectedVertex();
           else st.undoVertex();
-        } else if (key === 'r') {
+        } else if (key === 'r' && !e.repeat && this.canTriggerAction('clear', 160)) {
           st.clearLoop();
-        } else if (key === 'p') {
+        } else if (key === 'p' && !e.repeat && this.canTriggerAction('pole', 140)) {
           st.switchPole();
-        } else if (key === 'h') {
+        } else if (key === 'h' && !e.repeat && this.canTriggerAction('hint', 120)) {
           st.toggleHint();
-        } else if (key === 'v') {
+        } else if (key === 'v' && !e.repeat) {
           this.setPanMode(!this.panMode);
         } else if (key === '0' || key === 'home') {
           e.preventDefault();
@@ -4908,7 +4960,7 @@
             const v = st.vertices[st.selectedVertex];
             st.moveVertex(st.selectedVertex, { x: v.x, y: v.y + 1 }, true);
           } else this.nudgeKeyboardPeg(0, 1);
-        } else if (key === ' ' || key === 'enter') {
+        } else if ((key === ' ' || key === 'enter') && !e.repeat && this.canTriggerAction('place_kbd', 90)) {
           e.preventDefault();
           const peg = st.hoverPeg || CollisionSystem.findNearestPeg(st.cursorGrid.x, st.cursorGrid.y, 1.0);
           if (peg) st.handlePegClick({ x: peg.x, y: peg.y });
@@ -7291,6 +7343,9 @@
         btnLevelsBack: id('btn-levels-back'),
         btnInstructionsBack: id('btn-instructions-back'),
         btnInstructionsPlay: id('btn-instructions-play'),
+        controlsGuide: id('controls-guide'),
+        cgLiveReadout: id('cg-live-readout'),
+        manualControlsList: id('manual-controls-list'),
         btnSettingsBack: id('btn-settings-back'),
         btnSettingsDone: id('btn-settings-done'),
         toggleAudio: id('toggle-audio'),
@@ -7509,6 +7564,32 @@
       // Instructions & Settings Overlays
       click(u.btnInstructionsBack, () => s.closeOverlay());
       click(u.btnInstructionsPlay, () => s.startLevel(s.getNextPlayableIndex()));
+      if (u.controlsGuide) {
+        u.controlsGuide.querySelectorAll('.cg-tab').forEach(tab => {
+          tab.addEventListener('click', () => {
+            this.audio.unlock();
+            const cat = tab.dataset.cg || 'all';
+            u.controlsGuide.querySelectorAll('.cg-tab').forEach(t => t.classList.toggle('active', t === tab));
+            if (u.manualControlsList) {
+              u.manualControlsList.querySelectorAll('.ctrl-chip').forEach(chip => {
+                chip.classList.toggle('hidden', cat !== 'all' && chip.dataset.cg !== cat);
+              });
+            }
+            this.audio.playPeg(1);
+          });
+        });
+        if (u.manualControlsList) {
+          u.manualControlsList.querySelectorAll('.ctrl-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+              this.audio.unlock();
+              u.manualControlsList.querySelectorAll('.ctrl-chip').forEach(c => c.classList.remove('is-highlighted'));
+              chip.classList.add('is-highlighted');
+              if (u.cgLiveReadout) u.cgLiveReadout.textContent = chip.dataset.desc || '';
+              this.audio.playPeg(2);
+            });
+          });
+        }
+      }
       click(u.btnSettingsBack, () => s.closeOverlay());
       click(u.btnSettingsDone, () => s.closeOverlay());
 
