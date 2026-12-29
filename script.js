@@ -871,6 +871,7 @@
       this.musicNextTime = 0;
       this.musicDucked = false;
       this.lifecycleBound = false;
+      this.malletNoiseBuffer = null;
     }
 
     bindLifecycle() {
@@ -942,6 +943,13 @@
         this.sfxGain.connect(this.master);
         this.musicGain.connect(this.master);
         this.master.connect(this.ctx.destination);
+        // Pre-bake reusable mallet transient noise buffer to avoid per-note heap allocations
+        const nbLen = Math.max(32, Math.floor(this.ctx.sampleRate * 0.04));
+        this.malletNoiseBuffer = this.ctx.createBuffer(1, nbLen, this.ctx.sampleRate);
+        const nbData = this.malletNoiseBuffer.getChannelData(0);
+        for (let i = 0; i < nbLen; i++) {
+          nbData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (nbLen * 0.25));
+        }
         this.bindLifecycle();
         this.startMusic();
       }
@@ -975,6 +983,15 @@
     setMusicDucked(ducked) {
       this.musicDucked = !!ducked;
       this.setMusicVolume(this.musicVolume);
+    }
+
+    dispose() {
+      this.stopMusic();
+      if (this.ctx && this.ctx.state !== 'closed') {
+        this.ctx.close().catch(() => {});
+      }
+      this.ctx = null;
+      this.malletNoiseBuffer = null;
     }
 
     /** Original procedural ambient laboratory music using Web Audio oscillators */
@@ -1141,26 +1158,22 @@
       osc3.start(t);
       osc3.stop(t + ov2Dur + 0.02);
 
-      // 4. Bandpass-filtered felt mallet attack noise burst
-      const noiseDur = 0.028 + (1 - pitchNorm) * 0.012;
-      const bufSize = Math.max(16, Math.floor(this.ctx.sampleRate * noiseDur));
-      const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < bufSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.25));
+      // 4. Bandpass-filtered felt mallet attack noise burst (uses cached noise buffer)
+      if (this.malletNoiseBuffer) {
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.malletNoiseBuffer;
+        noise.playbackRate.setValueAtTime(0.85 + pitchNorm * 0.35, t);
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(Math.min(3400, freq * (2.6 + edgeFactor * 1.6)), t);
+        filter.Q.setValueAtTime(2.4 + edgeFactor * 1.2, t);
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(volume * (0.18 + edgeFactor * 0.14), t);
+        noise.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(voiceGain);
+        noise.start(t);
       }
-      const noise = this.ctx.createBufferSource();
-      noise.buffer = buf;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(Math.min(3400, freq * (2.6 + edgeFactor * 1.6)), t);
-      filter.Q.setValueAtTime(2.4 + edgeFactor * 1.2, t);
-      const nGain = this.ctx.createGain();
-      nGain.gain.setValueAtTime(volume * (0.18 + edgeFactor * 0.14), t);
-      noise.connect(filter);
-      filter.connect(nGain);
-      nGain.connect(voiceGain);
-      noise.start(t);
 
       return { startTime: t, duration: effectiveDur };
     }
@@ -2194,6 +2207,7 @@
 
     spawnRipple(gx, gy, color = '#f6d88a', maxRadius = 1.4) {
       const p = gridToWorld(gx, gy);
+      if (this.ripples.length >= 28) this.ripples.shift();
       this.ripples.push({
         x: p.x, y: p.y,
         r: 8, maxR: maxRadius * Config.CELL,
@@ -2216,6 +2230,7 @@
           color
         });
       }
+      if (this.particles.length > 180) this.particles.splice(0, this.particles.length - 180);
     }
 
     /** Floating musical note particles ('♪', '♫', '♩', '♬') */
@@ -2237,6 +2252,7 @@
           maxLife: 1.5
         });
       }
+      if (this.notes.length > 28) this.notes.splice(0, this.notes.length - 28);
     }
 
     /** Crisp crimson warning burst on blocked segments or errors */
@@ -2267,6 +2283,7 @@
 
     spawnLabel(gx, gy, text, color = '#f6d88a', scale = 1.0) {
       const p = gridToWorld(gx, gy);
+      if (this.labels.length >= 14) this.labels.shift();
       this.labels.push({
         x: p.x, y: p.y - 10,
         text, color, scale,
@@ -3891,6 +3908,12 @@
       const bars = this.getActiveBarsList();
       const prev = this.activeBars;
       const next = CollisionSystem.evaluateBars(this.vertices, bars, this.closed);
+      let changed = prev.size !== next.size;
+      if (!changed) {
+        for (const id of next) {
+          if (!prev.has(id)) { changed = true; break; }
+        }
+      }
       if (playAudio) {
         for (const id of next) {
           if (!prev.has(id)) {
@@ -3908,13 +3931,14 @@
         }
       }
       this.activeBars = next;
-      if (this.marimba) {
+      if (changed && this.marimba) {
         const litNotes = [...next].map(id => {
           const found = bars.find(x => x.id === id);
           return found ? found.note : null;
         }).filter(Boolean);
         this.marimba.setLitNotes(litNotes);
       }
+      return changed;
     }
 
     handlePegClick(peg) {
@@ -4372,8 +4396,10 @@
           movedAny = true;
         }
         if (movedAny && this.vertices.length >= 3) {
-          this.recomputeActiveBars(false);
-          this.syncMissionCard();
+          if (this.recomputeActiveBars(false)) {
+            this.syncMissionCard();
+            this.syncHUD();
+          }
         }
       }
 
@@ -4536,11 +4562,15 @@
         ui.hudProgressFill.style.width = `${Math.round(MathUtil.clamp(prog, 0, 100))}%`;
       }
 
-      ui.hudChimes.innerHTML = lvl.bars.map(b => {
-        const lit = this.activeBars.has(b.id) ? 'lit' : '';
-        const sym = b.type === 'strike' ? '◆' : '●';
-        return `<span class="chime-pill ${lit}" title="${b.type === 'strike' ? 'Strike bar' : 'Chamber bar'}"><span class="chime-kind">${sym}</span>${b.note}</span>`;
-      }).join('');
+      const chimesKey = `${lvl.id}:${lvl.bars.map(b => `${b.id}${this.activeBars.has(b.id) ? '1' : '0'}`).join(',')}`;
+      if (this._lastChimesKey !== chimesKey) {
+        this._lastChimesKey = chimesKey;
+        ui.hudChimes.innerHTML = lvl.bars.map(b => {
+          const lit = this.activeBars.has(b.id) ? 'lit' : '';
+          const sym = b.type === 'strike' ? '◆' : '●';
+          return `<span class="chime-pill ${lit}" title="${b.type === 'strike' ? 'Strike bar' : 'Chamber bar'}"><span class="chime-kind">${sym}</span>${b.note}</span>`;
+        }).join('');
+      }
 
       ui.btnUndo.disabled = this.vertices.length === 0;
       ui.btnClear.disabled = this.vertices.length === 0;
@@ -5976,6 +6006,14 @@
       this.canvas.width = Math.floor(this.viewW * this.dpr);
       this.canvas.height = Math.floor(this.viewH * this.dpr);
       this.camera.setViewport(this.viewW, this.viewH);
+      const bg = this.ctx.createRadialGradient(
+        this.viewW * 0.5, this.viewH * 0.42, 60,
+        this.viewW * 0.5, this.viewH * 0.5, Math.max(this.viewW, this.viewH) * 0.78
+      );
+      bg.addColorStop(0, '#0d1f3c');
+      bg.addColorStop(0.6, '#060e1d');
+      bg.addColorStop(1, '#03060e');
+      this.backdropGrad = bg;
     }
 
     screenToWorld(sx, sy) {
@@ -5998,15 +6036,8 @@
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-      // Ambient midnight navy laboratory backdrop outside letterbox
-      const bg = ctx.createRadialGradient(
-        this.viewW * 0.5, this.viewH * 0.42, 60,
-        this.viewW * 0.5, this.viewH * 0.5, Math.max(this.viewW, this.viewH) * 0.78
-      );
-      bg.addColorStop(0, '#0d1f3c');
-      bg.addColorStop(0.6, '#060e1d');
-      bg.addColorStop(1, '#03060e');
-      ctx.fillStyle = bg;
+      // Ambient midnight navy laboratory backdrop outside letterbox (cached on resize)
+      ctx.fillStyle = this.backdropGrad || '#060e1d';
       ctx.fillRect(0, 0, this.viewW, this.viewH);
 
       const shake = this.fx.getShakeOffset();
@@ -7423,13 +7454,34 @@
 
       this.bindUIButtons();
       this.renderer.resize();
-      window.addEventListener('resize', () => this.renderer.resize());
+      this._onResize = () => this.renderer.resize();
+      window.addEventListener('resize', this._onResize);
+      this.resizeObserver = null;
       if (typeof ResizeObserver !== 'undefined') {
-        const ro = new ResizeObserver(() => this.renderer.resize());
-        ro.observe(this.ui.canvas.parentElement);
+        this.resizeObserver = new ResizeObserver(this._onResize);
+        this.resizeObserver.observe(this.ui.canvas.parentElement);
       }
+      this._onPageHide = () => this.destroy();
+      window.addEventListener('pagehide', this._onPageHide);
 
-      requestAnimationFrame(ts => this.loop(ts));
+      this._lastZoomText = '';
+      this.rafId = requestAnimationFrame(ts => this.loop(ts));
+    }
+
+    destroy() {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      if (this.resizeObserver) {
+        this.resizeObserver.disconnect();
+        this.resizeObserver = null;
+      }
+      if (this._onResize) window.removeEventListener('resize', this._onResize);
+      if (this._onPageHide) window.removeEventListener('pagehide', this._onPageHide);
+      if (this.marimba) this.marimba.cancelSequences();
+      if (this.state) this.state.cancelPendingWin();
+      if (this.audio) this.audio.dispose();
     }
 
     collectUI() {
@@ -8139,8 +8191,10 @@
         this.fx.update(dt);
         this.marimba.update(dt);
         this.camera.update(dt, !!this.state.save.reducedMotion);
-        if (this.ui.btnZoomReadout) {
-          this.ui.btnZoomReadout.textContent = `${Math.round(this.camera.zoom * 100)}%`;
+        const zTxt = `${Math.round(this.camera.zoom * 100)}%`;
+        if (this.ui.btnZoomReadout && this._lastZoomText !== zTxt) {
+          this._lastZoomText = zTxt;
+          this.ui.btnZoomReadout.textContent = zTxt;
         }
         // Feed gentle pointer lateral tilt + shake into the live spirit-level bubble
         const tilt = ((this.state.tracerGrid.x - 6) / 6) * 0.42 + this.fx.getShakeOffset().x * 0.14;
@@ -8163,7 +8217,7 @@
         this.marimba.render(this.miniCtx, this.elapsed, { compact: true, showKbd: false });
       }
 
-      requestAnimationFrame(ts => this.loop(ts));
+      this.rafId = requestAnimationFrame(ts => this.loop(ts));
     }
   }
 
