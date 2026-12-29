@@ -1227,6 +1227,7 @@
       this.litNotes = new Set();
       this.listeners = [];
       this.seqTimers = [];
+      this.noteParticles = [];
 
       this.studioBounds = { x: 88, y: 118, w: 1024, h: 486 };
       this.miniBounds = { x: 14, y: 10, w: 952, h: 150 };
@@ -1334,6 +1335,19 @@
 
       this.fx.waveEnergy = Math.min(1.8, this.fx.waveEnergy + 0.55 * effVel);
 
+      const symbols = ['♪', '♫', '♩', '♬'];
+      this.noteParticles.push({
+        slot: k.slot,
+        isSharp: k.isSharp,
+        sym: symbols[(k.slot + (source === 'planimeter' ? 1 : 0)) % symbols.length],
+        color: source === 'planimeter' ? '#72ffd0' : '#ffe8a3',
+        age: 0,
+        maxLife: 1.05,
+        dx: (hitRatio - 0.5) * 14,
+        swayPhase: Math.random() * Math.PI * 2
+      });
+      if (this.noteParticles.length > 36) this.noteParticles.shift();
+
       for (const cb of this.listeners) {
         cb({ note, freq: k.freq, velocity: effVel, duration: envDur, source, key: k });
       }
@@ -1393,6 +1407,12 @@
         k.hitAlpha = Math.max(0, k.hitAlpha - dt * 2.4);
         k.fbAlpha = Math.max(0, k.fbAlpha - dt * 1.65);
         if (k.fbAlpha <= 0.01) k.fbType = null;
+      }
+      for (let i = this.noteParticles.length - 1; i >= 0; i--) {
+        this.noteParticles[i].age += dt;
+        if (this.noteParticles[i].age >= this.noteParticles[i].maxLife) {
+          this.noteParticles.splice(i, 1);
+        }
       }
     }
 
@@ -1464,6 +1484,29 @@
         ctx.font = '700 10.5px ui-monospace, Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.fillText('CONCERT ROSEWOOD MARIMBA  ·  C4 – G5  (20-BAR CHROMATIC MANUAL)', bounds.x + bounds.w * 0.5, bounds.y - 16);
+        ctx.restore();
+      }
+
+      // Floating musical note particles rising from struck marimba keys
+      if (this.noteParticles.length) {
+        const refRect = map.get('C4');
+        const slotW = refRect ? refRect.w : bounds.w / 12;
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const np of this.noteParticles) {
+          const t = np.age / np.maxLife;
+          const alpha = Math.max(0, 1 - t * t);
+          const x = bounds.x + (np.isSharp ? (np.slot + 1) : (np.slot + 0.5)) * slotW + np.dx + Math.sin(np.age * 5 + np.swayPhase) * 6;
+          const baseY = bounds.y + bounds.h * (np.isSharp ? 0.25 : 0.45);
+          const y = baseY - np.age * (compact ? 38 : 68);
+          ctx.globalAlpha = alpha;
+          ctx.font = `700 ${compact ? 14 : 20}px Georgia, serif`;
+          ctx.shadowColor = np.color;
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = np.color;
+          ctx.fillText(np.sym, x, y);
+        }
         ctx.restore();
       }
     }
@@ -1930,6 +1973,7 @@
     constructor() {
       this.ripples = [];
       this.particles = [];
+      this.notes = [];
       this.labels = [];
       this.barVib = new Map();
       this.shakeTime = 0;
@@ -1944,6 +1988,7 @@
     reset() {
       this.ripples.length = 0;
       this.particles.length = 0;
+      this.notes.length = 0;
       this.labels.length = 0;
       this.barVib.clear();
       this.shakeTime = 0;
@@ -1992,6 +2037,33 @@
           color
         });
       }
+    }
+
+    /** Floating musical note particles ('♪', '♫', '♩', '♬') */
+    spawnNoteParticles(gx, gy, count = 3, color = '#ffe8a3') {
+      const syms = ['♪', '♫', '♩', '♬'];
+      const p = gridToWorld(gx, gy);
+      const n = this.reducedMotion ? 1 : count;
+      for (let i = 0; i < n; i++) {
+        this.notes.push({
+          x: p.x + (Math.random() - 0.5) * 26,
+          y: p.y - 6 + (Math.random() - 0.5) * 12,
+          vy: 38 + Math.random() * 26,
+          swayAmp: 6 + Math.random() * 8,
+          swayPhase: Math.random() * Math.PI * 2,
+          sym: syms[(Math.floor(Math.random() * syms.length) + i) % syms.length],
+          color,
+          size: 16 + Math.random() * 6,
+          life: 1.05 + Math.random() * 0.45,
+          maxLife: 1.5
+        });
+      }
+    }
+
+    /** Crisp crimson warning burst on blocked segments or errors */
+    spawnErrorBurst(gx, gy) {
+      this.spawnRipple(gx, gy, '#ff7b66', 1.35);
+      this.spawnSparks(gx, gy, this.reducedMotion ? 4 : 10, '#ff7b66');
     }
 
     /** Lush celebratory golden/teal/emerald confetti sparkle burst on Victory! */
@@ -2060,6 +2132,13 @@
         l.life -= dt;
         if (l.life <= 0) this.labels.splice(i, 1);
       }
+      for (let i = this.notes.length - 1; i >= 0; i--) {
+        const np = this.notes[i];
+        np.y -= np.vy * dt;
+        np.swayPhase += dt * 4.5;
+        np.life -= dt;
+        if (np.life <= 0) this.notes.splice(i, 1);
+      }
       for (const [id, v] of this.barVib.entries()) {
         v.phase += dt;
         v.amp *= Math.pow(0.06, dt);
@@ -2104,6 +2183,7 @@
       this.L2 = 8.0;
       this.vertices = [];
       this.closed = false;
+      this.tracerTrail = [];
       this.undoCount = 0;
       this.mistakes = 0;
       this.chordAuditioned = false;
@@ -2117,6 +2197,7 @@
       // Pointer & planimeter smoothing
       this.cursorGrid = { x: 5.5, y: 3.5 };
       this.tracerGrid = { x: 5.5, y: 3.5 };
+      this.tracerTrail = [];
       this.hoverPeg = null;
       this.hoverPole = -1;
       this.hoverStatus = { ok: true, reason: '' };
@@ -2936,6 +3017,7 @@
       this.L2 = this.level.L2;
       this.vertices = [];
       this.closed = false;
+      this.tracerTrail = [];
       this.undoCount = 0;
       this.mistakes = 0;
       this.chordAuditioned = false;
@@ -3006,6 +3088,7 @@
       this.L2 = parseFloat(this.ui.sliderL2.value) || 6.5;
       this.vertices = [];
       this.closed = false;
+      this.tracerTrail = [];
       this.activeBars = new Set();
       this.movingPoleMode = false;
       this.fx.reset();
@@ -3092,6 +3175,7 @@
       this.stopBoundarySweep();
       this.vertices = [];
       this.closed = false;
+      this.tracerTrail = [];
       this.selectedVertex = -1;
       this.hoverVertex = -1;
       this.hoverMidpoint = null;
@@ -3367,6 +3451,7 @@
       this.fx.shake(5, 0.16);
       this.blockedDampener = check.dampener || null;
       this.blockedFlash = 1.0;
+      this.fx.spawnErrorBurst(gx, gy);
       this.fx.spawnLabel(gx, gy, check.reason, '#ff9885', 0.95);
       this.ui.footerStatus.textContent = check.reason;
       this.recordMistake(check.reason);
@@ -3544,6 +3629,7 @@
               this.fx.triggerBarVibration(b.id, 1.15);
               this.fx.spawnRipple(b.x, b.y, '#f6d88a', 1.15);
               this.fx.spawnSparks(b.x, b.y, 10, '#f6d88a');
+              this.fx.spawnNoteParticles(b.x, b.y, 2, '#ffe8a3');
               this.fx.spawnLabel(b.x, b.y, b.note, '#fff0c2', 1.0);
             }
           }
@@ -3633,6 +3719,7 @@
           this.fx.triggerBarVibration(b.id, 1.3);
           this.fx.spawnRipple(b.x, b.y, '#49c496', 1.2);
           this.fx.spawnSparks(b.x, b.y, 10, '#f6d88a');
+          this.fx.spawnNoteParticles(b.x, b.y, 2, '#72ffd0');
           this.fx.spawnLabel(b.x, b.y, b.note, '#a8f5d6', 1.0);
           this.activeBars.add(b.id);
         }
@@ -3771,10 +3858,13 @@
           });
         }
         this.fx.spawnConfettiBurst(center.x, center.y, 44);
+        this.fx.spawnNoteParticles(center.x, center.y, 6, '#ffe8a3');
+        this.fx.spawnRipple(center.x, center.y, '#72ffd0', 2.4);
         for (const b of requiredBars) {
           this.fx.triggerBarVibration(b.id, 1.55);
           this.fx.spawnRipple(b.x, b.y, '#f6d88a', 1.8);
           this.fx.spawnSparks(b.x, b.y, 18, '#f6d88a');
+          this.fx.spawnNoteParticles(b.x, b.y, 3, '#72ffd0');
         }
         this.fx.spawnLabel(center.x, center.y, `EXACT ${target} u²!`, '#a8f5d6', 1.35);
 
@@ -3849,6 +3939,7 @@
       } else {
         this.audio.playIncompleteClose();
         this.fx.shake(4, 0.14);
+        this.fx.spawnErrorBurst(center.x, center.y);
         if (!areaMatch && !allBarsLit) {
           const diff = MathUtil.roundClean(absA - target);
           const sign = diff > 0 ? `+${MathUtil.formatArea(diff)}` : MathUtil.formatArea(diff);
@@ -3921,6 +4012,18 @@
       if (this.blockedFlash > 0) {
         this.blockedFlash = Math.max(0, this.blockedFlash - dt * 2.2);
         if (this.blockedFlash <= 0.01) this.blockedDampener = null;
+      }
+
+      if (this.mode === 'PLAYING' || this.mode === 'FREEPLAY') {
+        const lastTr = this.tracerTrail[this.tracerTrail.length - 1];
+        if (!lastTr || MathUtil.dist(lastTr.x, lastTr.y, this.tracerGrid.x, this.tracerGrid.y) > 0.05) {
+          this.tracerTrail.push({ x: this.tracerGrid.x, y: this.tracerGrid.y, age: 0 });
+          if (this.tracerTrail.length > 22) this.tracerTrail.shift();
+        }
+        for (let i = this.tracerTrail.length - 1; i >= 0; i--) {
+          this.tracerTrail[i].age += dt;
+          if (this.tracerTrail[i].age > 0.45) this.tracerTrail.splice(i, 1);
+        }
       }
 
       if (this.mode === 'PLAYING' && !this.winTimer) {
@@ -6087,6 +6190,8 @@
         ctx.save();
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
+        ctx.shadowColor = st.closed ? 'rgba(90, 245, 192, 0.65)' : 'rgba(244, 207, 122, 0.52)';
+        ctx.shadowBlur = st.closed ? 14 : 9;
         ctx.strokeStyle = st.closed ? '#1f6e52' : '#7b4f1d';
         ctx.lineWidth = 4.6;
         ctx.beginPath();
@@ -6099,9 +6204,19 @@
         ctx.stroke();
 
         // Inner golden highlight thread
+        ctx.shadowBlur = 0;
         ctx.strokeStyle = st.closed ? '#9ef0c8' : '#f4cf7a';
         ctx.lineWidth = 1.8;
         ctx.stroke();
+
+        // Traveling luminous harmonic pulse along measurement path
+        ctx.save();
+        ctx.strokeStyle = st.closed ? 'rgba(182, 255, 226, 0.88)' : 'rgba(255, 244, 196, 0.75)';
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([12, 28]);
+        ctx.lineDashOffset = -time * 42;
+        ctx.stroke();
+        ctx.restore();
 
         // Directional arrowheads along each segment (shows Green's theorem winding!)
         for (let i = 0; i < count; i++) {
@@ -6375,7 +6490,25 @@
       const elbow = ik.elbow;
       const tip = ik.target;
 
-      // Subtle glowing tracer ribbon behind the pointer during animated boundary sweeps
+      // Live stylus drawing trail & glowing sweep ribbon behind the pointer
+      const liveTrail = this.state && this.state.tracerTrail;
+      if (liveTrail && liveTrail.length >= 2) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 1; i < liveTrail.length; i++) {
+          const a = gridToWorld(liveTrail[i - 1].x, liveTrail[i - 1].y);
+          const b = gridToWorld(liveTrail[i].x, liveTrail[i].y);
+          const fade = Math.max(0, 1 - liveTrail[i].age / 0.45) * (i / liveTrail.length);
+          ctx.strokeStyle = `rgba(246, 216, 138, ${fade * 0.55})`;
+          ctx.lineWidth = 1.5 + fade * 3.0;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       const trail = this.state && this.state.sweepTrail;
       if (trail && trail.length >= 2) {
         ctx.save();
@@ -6773,6 +6906,20 @@
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
+      }
+      // Floating musical note particles ('♪', '♫', '♩', '♬')
+      for (const np of this.fx.notes) {
+        ctx.save();
+        const a = Math.min(1, (np.life / np.maxLife) * 1.45);
+        ctx.globalAlpha = Math.max(0, a);
+        ctx.font = `700 ${Math.round(np.size)}px Georgia, serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = np.color;
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = np.color;
+        ctx.fillText(np.sym, np.x + Math.sin(np.swayPhase) * np.swayAmp, np.y);
         ctx.restore();
       }
       // Floating note / area pop labels

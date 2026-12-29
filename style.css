@@ -1153,6 +1153,17 @@ html, body {
   color: #b8ffe4;
 }
 
+.mc-feedback:not(.ok):not(.hidden) {
+  animation: errShake 0.34s ease;
+}
+
+@keyframes errShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  55% { transform: translateX(4px); }
+  80% { transform: translateX(-2px); }
+}
+
 .mc-progress-track {
   width: 100%;
   height: 4px;
@@ -1742,6 +1753,11 @@ html, body {
 
 .lab-btn:hover::after {
   left: 150%;
+}
+
+.pill-btn:active,
+.mc-chip:active {
+  transform: scale(0.95);
 }
 
 .lab-btn-primary {
