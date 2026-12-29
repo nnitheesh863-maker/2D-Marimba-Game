@@ -2868,6 +2868,8 @@
             this.setDrawerFeedback(`★ Boundary sealed · ${m.areaText}`, 'done');
           } else if (this.vertices.length > prevLen) {
             succeed(`Point P${this.vertices.length} placed at (${peg.x}, ${peg.y})`);
+          } else if (this.vertices.length < prevLen) {
+            succeed(`Undid point (${peg.x}, ${peg.y})`);
           } else {
             fail('Blocked or invalid point position');
           }
@@ -2900,14 +2902,15 @@
             fail(check.reason);
             return;
           }
-          this.closed = true;
-          this.recomputeActiveBars(true);
           const m = PlanimeterEngine.measure(this.vertices, true, this.save.unit, this.save.precision);
           if (!m.validation.valid) {
+            this.closed = false;
             fail('Collinear boundary (zero area)');
             this.syncHUD();
             return;
           }
+          this.closed = true;
+          this.recomputeActiveBars(true);
           this.onLoopClosed();
           this.syncHUD();
           this.marimba.flashKeyFeedback(note, 'done');
@@ -3288,6 +3291,14 @@
     }
 
     startFreeplay() {
+      this.cancelPendingWin();
+      this.baseLevel = null;
+      this.phaseIndex = 0;
+      this.totalPhases = 1;
+      this.maxAttempts = 0;
+      this.attemptsLeft = 0;
+      this.levelElapsedSec = 0;
+      this.tutorialActive = false;
       this.level = {
         id: 0,
         title: 'Freeplay Lab',
@@ -7342,7 +7353,8 @@
         const proj = st.getProjectedMetrics();
         if (proj) {
           if (st.mode === 'PLAYING') {
-            const exact = Math.abs(proj.absArea - st.level.targetArea) < 0.02;
+            const tol = st.getEffectiveTolerance(st.level);
+            const exact = Math.abs(proj.absArea - st.level.targetArea) <= tol;
             const prefix = proj.isClosing ? 'Close: ' : '';
             text = `${prefix}${MathUtil.formatArea(proj.absArea)} / ${st.level.targetArea} u²`;
             if (exact) {
