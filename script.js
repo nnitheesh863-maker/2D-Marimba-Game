@@ -72,6 +72,13 @@
       minor: Object.freeze(['C4','D4','D#4','F4','G4','G#4','A#4','C5','D5','D#5','F5','G5']),
       blues: Object.freeze(['C4','D#4','F4','F#4','G4','A#4','C5','D#5','F5','F#5','G5'])
     }),
+    UNITS: Object.freeze({
+      u:  Object.freeze({ code: 'u',  label: 'Units',       lengthScale: 1,   areaScale: 1,    areaUnit: 'u²' }),
+      cm: Object.freeze({ code: 'cm', label: 'Centimeters', lengthScale: 1,   areaScale: 1,    areaUnit: 'cm²' }),
+      mm: Object.freeze({ code: 'mm', label: 'Millimeters', lengthScale: 10,  areaScale: 100,  areaUnit: 'mm²' }),
+      m:  Object.freeze({ code: 'm',  label: 'Meters',      lengthScale: 0.5, areaScale: 0.25, areaUnit: 'm²' })
+    }),
+    UNIT_ORDER: Object.freeze(['u', 'cm', 'mm', 'm']),
     PALETTE: Object.freeze({
       navyVoid: '#040811',
       navyDeep: '#081427',
@@ -431,6 +438,205 @@
       ctx.translate(-this.x, -this.y);
     }
   }
+
+  /* -------------------------------------------------------------------
+     2c. PLANIMETER ENGINE — Shoelace Formula, Polygon Geometry,
+         Perimeter, Coordinate Scaling, Precision Units & Validation
+     ------------------------------------------------------------------- */
+  const PlanimeterEngine = {
+    getUnit(code = 'u') {
+      return Config.UNITS[code] || Config.UNITS.u;
+    },
+
+    scaleLength(gridLen, code = 'u') {
+      return gridLen * this.getUnit(code).lengthScale;
+    },
+
+    scaleArea(gridArea, code = 'u') {
+      return gridArea * this.getUnit(code).areaScale;
+    },
+
+    formatNumber(val, precision = 2) {
+      const p = MathUtil.clamp(Math.round(precision), 0, 3);
+      const clean = Math.abs(val) < 1e-9 ? 0 : val;
+      return clean.toFixed(p);
+    },
+
+    formatLength(gridLen, code = 'u', precision = 2, withUnit = true) {
+      const u = this.getUnit(code);
+      const num = this.formatNumber(gridLen * u.lengthScale, precision);
+      return withUnit ? `${num} ${u.code}` : num;
+    },
+
+    formatArea(gridArea, code = 'u', precision = 2, withUnit = true) {
+      const u = this.getUnit(code);
+      const num = this.formatNumber(gridArea * u.areaScale, precision);
+      return withUnit ? `${num} ${u.areaUnit}` : num;
+    },
+
+    /** Exact Shoelace cross-product sums: A = 0.5 * (Σ x_i*y_{i+1} - Σ y_i*x_{i+1}) */
+    computeShoelace(vertices) {
+      if (!vertices || vertices.length < 3) {
+        return { sumXY: 0, sumYX: 0, signedArea: 0, absArea: 0, terms: [] };
+      }
+      let sumXY = 0;
+      let sumYX = 0;
+      const terms = [];
+      const n = vertices.length;
+      for (let i = 0; i < n; i++) {
+        const a = vertices[i];
+        const b = vertices[(i + 1) % n];
+        const xy = a.x * b.y;
+        const yx = a.y * b.x;
+        sumXY += xy;
+        sumYX += yx;
+        terms.push({ i, a, b, xy, yx, deltaArea: 0.5 * (xy - yx) });
+      }
+      const signedArea = 0.5 * (sumXY - sumYX);
+      return { sumXY, sumYX, signedArea, absArea: Math.abs(signedArea), terms };
+    },
+
+    /** Exact area-weighted Shoelace centroid (safe fallback for zero-area / figure-8) */
+    computeCentroid(vertices, signedArea = 0) {
+      if (!vertices || vertices.length === 0) return { x: 6, y: 4 };
+      const avg = () => {
+        let sx = 0, sy = 0;
+        for (const p of vertices) { sx += p.x; sy += p.y; }
+        return { x: sx / vertices.length, y: sy / vertices.length };
+      };
+      if (vertices.length < 3 || Math.abs(signedArea) < 1e-4) return avg();
+      let cx = 0, cy = 0;
+      const n = vertices.length;
+      for (let i = 0; i < n; i++) {
+        const a = vertices[i];
+        const b = vertices[(i + 1) % n];
+        const cross = a.x * b.y - b.x * a.y;
+        cx += (a.x + b.x) * cross;
+        cy += (a.y + b.y) * cross;
+      }
+      const factor = 1 / (6 * signedArea);
+      const res = { x: cx * factor, y: cy * factor };
+      if (!Number.isFinite(res.x) || !Number.isFinite(res.y)) return avg();
+      return res;
+    },
+
+    computeBounds(vertices) {
+      if (!vertices || vertices.length === 0) {
+        return { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 };
+      }
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const p of vertices) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+    },
+
+    detectSelfIntersections(vertices, closed = true) {
+      const hits = [];
+      if (!vertices || vertices.length < 4) return hits;
+      const n = vertices.length;
+      const count = closed ? n : n - 1;
+      for (let i = 0; i < count; i++) {
+        const a1 = vertices[i];
+        const a2 = vertices[(i + 1) % n];
+        for (let j = i + 2; j < count; j++) {
+          if (closed && i === 0 && j === n - 1) continue;
+          const b1 = vertices[j];
+          const b2 = vertices[(j + 1) % n];
+          const hit = MathUtil.segmentIntersection(a1.x, a1.y, a2.x, a2.y, b1.x, b1.y, b2.x, b2.y, false);
+          if (hit) hits.push({ x: hit.x, y: hit.y, i, j });
+        }
+      }
+      return hits;
+    },
+
+    validateShape(vertices, closed, signedArea, intersections) {
+      const n = vertices ? vertices.length : 0;
+      if (n === 0) {
+        return { code: 'EMPTY', label: 'NO POINTS', badgeClass: 'badge-idle', valid: false, reason: 'Click or drag pegs to begin tracing a shape.' };
+      }
+      if (n === 1) {
+        return { code: 'POINT', label: 'INCOMPLETE', badgeClass: 'badge-idle', valid: false, reason: 'Single point placed — add at least 2 more vertices.' };
+      }
+      if (n === 2) {
+        return { code: 'SEGMENT', label: 'INCOMPLETE', badgeClass: 'badge-idle', valid: false, reason: 'Line segment — add 1+ more vertices to enclose area.' };
+      }
+      if (!closed) {
+        return { code: 'OPEN', label: 'OPEN PATH', badgeClass: 'badge-open', valid: false, isPreview: true, reason: 'Open polygon — click anchor 1 to seal & measure.' };
+      }
+      if (Math.abs(signedArea) < 1e-4) {
+        return { code: 'DEGENERATE', label: 'DEGENERATE', badgeClass: 'badge-invalid', valid: false, reason: 'Zero enclosed area (collinear or self-cancelling loop).' };
+      }
+      if (intersections.length > 0) {
+        return {
+          code: 'SELF_INTERSECTING',
+          label: 'FIGURE-8',
+          badgeClass: 'badge-complex',
+          valid: true,
+          reason: `Signed complex loop (${intersections.length} crossing${intersections.length > 1 ? 's' : ''}) — opposite lobes subtract.`
+        };
+      }
+      return {
+        code: 'SIMPLE_CLOSED',
+        label: 'VALID POLYGON',
+        badgeClass: 'badge-valid',
+        valid: true,
+        reason: 'Simple closed polygon verified via Shoelace formula.'
+      };
+    },
+
+    /** Full measurement snapshot for any traced shape */
+    measure(vertices, closed = true, unitCode = 'u', precision = 2) {
+      const u = this.getUnit(unitCode);
+      const shoelace = this.computeShoelace(vertices);
+      const perimGrid = MathUtil.polygonPerimeter(vertices, closed && vertices.length >= 2);
+      const bounds = this.computeBounds(vertices);
+      const intersections = this.detectSelfIntersections(vertices, closed);
+      const validation = this.validateShape(vertices, closed, shoelace.signedArea, intersections);
+      const lobes = (closed && vertices.length >= 3) ? MathUtil.extractSignedLobes(vertices) : [];
+      const centroid = (intersections.length > 0 || !closed)
+        ? this.computeCentroid(vertices, 0)
+        : this.computeCentroid(vertices, shoelace.signedArea);
+
+      // Isoperimetric quotient Q = 4πA / P² (1.00 = perfect circle, 0.79 = square)
+      const compactness = (perimGrid > 1e-6 && shoelace.absArea > 1e-6)
+        ? MathUtil.clamp((4 * Math.PI * shoelace.absArea) / (perimGrid * perimGrid), 0, 1)
+        : 0;
+
+      const windingLabel = vertices.length < 3 || Math.abs(shoelace.signedArea) < 1e-4
+        ? '—'
+        : intersections.length > 0
+          ? 'Mixed ±'
+          : (shoelace.signedArea > 0 ? 'CW (+)' : 'CCW (−)');
+
+      return {
+        verticesCount: vertices ? vertices.length : 0,
+        unit: u,
+        precision,
+        shoelace,
+        signedAreaGrid: shoelace.signedArea,
+        absAreaGrid: shoelace.absArea,
+        perimeterGrid: perimGrid,
+        scaledSignedArea: shoelace.signedArea * u.areaScale,
+        scaledAbsArea: shoelace.absArea * u.areaScale,
+        scaledPerimeter: perimGrid * u.lengthScale,
+        areaText: `${shoelace.signedArea < -1e-4 ? '−' : ''}${this.formatArea(shoelace.absArea, unitCode, precision)}`,
+        absAreaText: this.formatArea(shoelace.absArea, unitCode, precision),
+        perimText: this.formatLength(perimGrid, unitCode, precision),
+        boundsText: vertices.length ? `${this.formatLength(bounds.width, unitCode, Math.min(1, precision), false)} × ${this.formatLength(bounds.height, unitCode, Math.min(1, precision), false)} ${u.code}` : '—',
+        centroid,
+        bounds,
+        intersections,
+        lobes,
+        windingLabel,
+        compactness,
+        validation
+      };
+    }
+  };
 
   /* -------------------------------------------------------------------
      3. COLLISION SYSTEM
@@ -1730,6 +1936,9 @@
         noteDuration: 1.2,
         resonance: 0.48,
         scale: 'pentatonic',
+        unit: 'u',
+        precision: 2,
+        showShoelace: true,
         showGuides: true,
         gridStyle: 'standard',
         reducedMotion: false
@@ -1745,6 +1954,9 @@
             noteDuration: typeof parsed.noteDuration === 'number' ? MathUtil.clamp(parsed.noteDuration, 0.4, 2.4) : 1.2,
             resonance: typeof parsed.resonance === 'number' ? MathUtil.clamp(parsed.resonance, 0, 1) : 0.48,
             scale: Config.SCALES[parsed.scale] ? parsed.scale : 'pentatonic',
+            unit: Config.UNITS[parsed.unit] ? parsed.unit : 'u',
+            precision: [0, 1, 2].includes(parsed.precision) ? parsed.precision : 2,
+            showShoelace: parsed.showShoelace !== false,
             showGuides: parsed.showGuides !== false,
             gridStyle: ['subtle', 'standard', 'blueprint'].includes(parsed.gridStyle) ? parsed.gridStyle : 'standard',
             reducedMotion: !!parsed.reducedMotion
@@ -1812,6 +2024,22 @@
           btn.classList.toggle('active', btn.dataset.grid === this.save.gridStyle);
         });
       }
+      if (u.segUnit) {
+        u.segUnit.querySelectorAll('.seg-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.unit === this.save.unit);
+        });
+      }
+      if (u.segPrecision) {
+        u.segPrecision.querySelectorAll('.seg-btn').forEach(btn => {
+          btn.classList.toggle('active', Number(btn.dataset.prec) === this.save.precision);
+        });
+      }
+      if (u.toggleShoelaceVis) {
+        u.toggleShoelaceVis.classList.toggle('is-on', !!this.save.showShoelace);
+        u.toggleShoelaceVis.setAttribute('aria-checked', String(!!this.save.showShoelace));
+      }
+      if (u.btnInspUnit) u.btnInspUnit.textContent = this.save.unit;
+      if (u.btnInspPrec) u.btnInspPrec.textContent = `.${this.save.precision}`;
       this.syncMenuSummary();
     }
 
@@ -1880,6 +2108,46 @@
       if (this.ui.btnHudMarimba) this.ui.btnHudMarimba.classList.toggle('active', willOpen);
     }
 
+    toggleInspectorDrawer() {
+      if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
+      const d = this.ui.inspectorDrawer;
+      if (!d) return;
+      const willOpen = d.classList.contains('hidden');
+      d.classList.toggle('hidden', !willOpen);
+      if (this.ui.btnHudInspector) this.ui.btnHudInspector.classList.toggle('active', willOpen);
+      if (willOpen) this.syncInspector();
+    }
+
+    syncInspector() {
+      const ui = this.ui;
+      if (!ui.inspectorDrawer) return;
+      const m = PlanimeterEngine.measure(this.vertices, this.closed, this.save.unit, this.save.precision);
+      if (ui.inspStatus) {
+        ui.inspStatus.textContent = m.validation.label;
+        ui.inspStatus.className = `insp-badge ${m.validation.badgeClass}`;
+      }
+      if (ui.inspReason) ui.inspReason.textContent = m.validation.reason;
+      if (ui.inspArea) ui.inspArea.textContent = m.areaText;
+      if (ui.inspPerim) ui.inspPerim.textContent = m.perimText;
+      if (ui.inspWinding) ui.inspWinding.textContent = m.windingLabel;
+      if (ui.inspCentroid) {
+        ui.inspCentroid.textContent = m.verticesCount >= 1
+          ? `(${PlanimeterEngine.formatNumber(m.centroid.x, 1)}, ${PlanimeterEngine.formatNumber(m.centroid.y, 1)})`
+          : '—';
+      }
+      if (ui.inspBounds) ui.inspBounds.textContent = m.boundsText;
+      if (ui.inspCompact) {
+        ui.inspCompact.textContent = (m.verticesCount >= 3 && m.absAreaGrid > 1e-4)
+          ? m.compactness.toFixed(2)
+          : '—';
+      }
+      if (ui.inspShoelace) {
+        const xy = PlanimeterEngine.formatNumber(m.shoelace.sumXY * m.unit.areaScale, Math.min(1, this.save.precision));
+        const yx = PlanimeterEngine.formatNumber(m.shoelace.sumYX * m.unit.areaScale, Math.min(1, this.save.precision));
+        ui.inspShoelace.textContent = `½(${xy} − ${yx}) = ${m.areaText}`;
+      }
+    }
+
     syncMarimbaTelemetry() {
       if (!this.marimba) return;
       const k = this.marimba.getSelectedKey();
@@ -1916,6 +2184,10 @@
       if (s.marimbaDrawer && newMode !== 'PLAYING' && newMode !== 'FREEPLAY') {
         s.marimbaDrawer.classList.add('hidden');
         if (s.btnHudMarimba) s.btnHudMarimba.classList.remove('active');
+      }
+      if (s.inspectorDrawer && newMode !== 'PLAYING' && newMode !== 'FREEPLAY') {
+        s.inspectorDrawer.classList.add('hidden');
+        if (s.btnHudInspector) s.btnHudInspector.classList.remove('active');
       }
       s.freeplayBar.classList.toggle('hidden', newMode !== 'FREEPLAY');
       s.overlayMenu.classList.toggle('hidden', newMode !== 'MENU');
@@ -2058,6 +2330,9 @@
         this.cancelPendingWin();
         this.vertices = [];
         this.closed = false;
+        this.selectedVertex = -1;
+        this.hoverVertex = -1;
+        this.hoverMidpoint = null;
         this.activeBars.clear();
       }
       this.audio.playPoleClack();
@@ -2494,20 +2769,27 @@
 
     syncHUD() {
       const ui = this.ui;
+      const unitCode = this.save ? this.save.unit : 'u';
+      const prec = this.save ? this.save.precision : 2;
+      const uInfo = PlanimeterEngine.getUnit(unitCode);
+      const areaUnitEl = ui.gaugeArea && ui.gaugeArea.querySelector('.gauge-unit');
+      if (areaUnitEl) areaUnitEl.textContent = uInfo.areaUnit;
+
       if (this.mode === 'FREEPLAY') {
         ui.hudLevelNum.textContent = '∞';
         ui.hudLevelName.textContent = 'Freeplay Lab';
         const m = this.getCurrentMetrics();
-        ui.hudAreaVal.textContent = `${m.signedArea >= 0 ? '' : '−'}${MathUtil.formatArea(m.absArea)}`;
+        ui.hudAreaVal.textContent = `${m.signedArea >= 0 ? '' : '−'}${PlanimeterEngine.formatArea(m.absArea, unitCode, prec, false)}`;
         ui.hudAreaTarget.textContent = '∞';
         ui.gaugeArea.className = 'gauge';
-        ui.hudLenVal.textContent = MathUtil.formatArea(m.perimeter);
+        ui.hudLenVal.textContent = PlanimeterEngine.formatLength(m.perimeter, unitCode, prec, false);
         ui.hudLenPar.textContent = '∞';
         ui.gaugeLen.className = 'gauge';
         ui.hudChimes.innerHTML = '';
         ui.btnPole.disabled = false;
         ui.btnUndo.disabled = this.vertices.length === 0;
         ui.btnClear.disabled = this.vertices.length === 0;
+        this.syncInspector();
         return;
       }
 
@@ -2517,13 +2799,13 @@
 
       const m = this.getCurrentMetrics();
       const target = lvl.targetArea;
-      ui.hudAreaVal.textContent = MathUtil.formatArea(m.absArea);
-      ui.hudAreaTarget.textContent = String(target);
+      ui.hudAreaVal.textContent = PlanimeterEngine.formatArea(m.absArea, unitCode, prec, false);
+      ui.hudAreaTarget.textContent = PlanimeterEngine.formatArea(target, unitCode, Math.min(1, prec), false);
       ui.gaugeArea.classList.toggle('match', Math.abs(m.absArea - target) < 0.02);
       ui.gaugeArea.classList.toggle('over', m.absArea > target + 0.02);
 
-      ui.hudLenVal.textContent = MathUtil.formatArea(m.perimeter);
-      ui.hudLenPar.textContent = String(lvl.parPerimeter);
+      ui.hudLenVal.textContent = PlanimeterEngine.formatLength(m.perimeter, unitCode, prec, false);
+      ui.hudLenPar.textContent = PlanimeterEngine.formatLength(lvl.parPerimeter, unitCode, Math.min(1, prec), false);
       ui.gaugeLen.classList.toggle('over', m.perimeter > lvl.parPerimeter + 0.15);
 
       ui.hudChimes.innerHTML = lvl.bars.map(b => {
@@ -2535,6 +2817,7 @@
       ui.btnUndo.disabled = this.vertices.length === 0;
       ui.btnClear.disabled = this.vertices.length === 0;
       ui.btnPole.disabled = !lvl.poles || lvl.poles.length <= 1;
+      this.syncInspector();
     }
 
     renderLevelSelectGrid() {
@@ -2945,6 +3228,10 @@
 
         if (key === 'k') {
           st.toggleMarimbaDrawer();
+          return;
+        }
+        if (key === 'i') {
+          st.toggleInspectorDrawer();
           return;
         }
 
@@ -3710,7 +3997,9 @@
           if (d >= 1.4) {
             const wa = gridToWorld(a.x, a.y);
             const wb = gridToWorld(b.x, b.y);
-            const lbl = Math.abs(d - Math.round(d)) < 0.01 ? `${Math.round(d)}u` : `${d.toFixed(1)}u`;
+            const unitCode = st.save ? st.save.unit : 'u';
+            const prec = st.save ? Math.min(1, st.save.precision) : 1;
+            const lbl = PlanimeterEngine.formatLength(d, unitCode, (Math.abs(d * PlanimeterEngine.getUnit(unitCode).lengthScale - Math.round(d * PlanimeterEngine.getUnit(unitCode).lengthScale)) < 0.01 ? 0 : prec), false) + unitCode;
             this.drawDimensionLine(ctx, wa.x, wa.y, wb.x, wb.y, lbl, {
               offset: 17,
               color: st.closed ? 'rgba(114, 242, 204, 0.78)' : 'rgba(242, 207, 120, 0.65)',
@@ -3726,7 +4015,9 @@
           const wa = gridToWorld(last.x, last.y);
           const wb = gridToWorld(st.hoverPeg.x, st.hoverPeg.y);
           const d = MathUtil.dist(last.x, last.y, st.hoverPeg.x, st.hoverPeg.y);
-          const lbl = Math.abs(d - Math.round(d)) < 0.01 ? `${Math.round(d)}.0 u` : `${d.toFixed(2)} u`;
+          const unitCode = st.save ? st.save.unit : 'u';
+          const prec = st.save ? st.save.precision : 2;
+          const lbl = PlanimeterEngine.formatLength(d, unitCode, prec, true);
           this.drawDimensionLine(ctx, wa.x, wa.y, wb.x, wb.y, lbl, {
             offset: -20,
             color: st.hoverStatus.ok ? 'rgba(79, 209, 197, 0.92)' : 'rgba(255, 134, 114, 0.95)',
@@ -4420,7 +4711,45 @@
         ctx.restore();
       }
 
-      // 4. Midpoint `+` insert handles along committed edges
+      // 4. Visual Shoelace Triangulation Vectors (connects calculated area to boundary!)
+      const showVecs = st.save && st.save.showShoelace && pts.length >= 3;
+      if (showVecs) {
+        const snap = PlanimeterEngine.measure(pts, st.closed, st.save.unit, st.save.precision);
+        const cW = gridToWorld(snap.centroid.x, snap.centroid.y);
+        const n = pts.length;
+        ctx.save();
+        for (let i = 0; i < n; i++) {
+          const a = gridToWorld(pts[i].x, pts[i].y);
+          const b = gridToWorld(pts[(i + 1) % n].x, pts[(i + 1) % n].y);
+          const triArea = 0.5 * ((pts[i].x - snap.centroid.x) * (pts[(i + 1) % n].y - snap.centroid.y) - (pts[i].y - snap.centroid.y) * (pts[(i + 1) % n].x - snap.centroid.x));
+          // Delicate alternating signed triangle wedge tint
+          ctx.beginPath();
+          ctx.moveTo(cW.x, cW.y);
+          ctx.lineTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.closePath();
+          ctx.fillStyle = triArea >= 0
+            ? (i % 2 === 0 ? 'rgba(79, 209, 197, 0.08)' : 'rgba(72, 213, 163, 0.04)')
+            : 'rgba(229, 109, 87, 0.09)';
+          ctx.fill();
+          // Radial triangulation leader ray linking centroid to boundary anchor
+          ctx.setLineDash([3, 5]);
+          ctx.strokeStyle = 'rgba(242, 207, 120, 0.34)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cW.x, cW.y);
+          ctx.lineTo(a.x, a.y);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        // Precision centroid marker (⊙)
+        ctx.strokeStyle = '#ffe6a3';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(cW.x, cW.y, 4.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+
+      // 4b. Midpoint `+` insert handles along committed edges
       const edgeCount = st.closed ? pts.length : pts.length - 1;
       for (let i = 0; i < edgeCount; i++) {
         const a = pts[i];
@@ -4494,33 +4823,34 @@
         ctx.restore();
       }
 
-      // 6. Completed simple polygon center visual measurement stamp
+      // 6. Completed simple polygon center visual measurement stamp (scaled units & precision!)
       if (st.closed && pts.length >= 3) {
-        const lobes = MathUtil.extractSignedLobes(pts);
-        if (lobes.length === 1) {
-          const m = st.getCurrentMetrics();
-          const c = st.computeCentroid();
-          const cw = gridToWorld(c.x, c.y);
-          const exact = st.mode === 'PLAYING' && Math.abs(m.absArea - st.level.targetArea) < 0.02;
-          const line1 = `${m.signedArea >= 0 ? '' : '−'}${MathUtil.formatArea(m.absArea)} u²`;
-          const line2 = st.mode === 'PLAYING'
-            ? (exact ? `EXACT · P ${MathUtil.formatArea(m.perimeter)}` : `TARGET ${st.level.targetArea} · P ${MathUtil.formatArea(m.perimeter)}`)
-            : `PERIM ${MathUtil.formatArea(m.perimeter)} u`;
+        const snap = PlanimeterEngine.measure(pts, true, st.save.unit, st.save.precision);
+        if (snap.lobes.length <= 1) {
+          const cw = gridToWorld(snap.centroid.x, snap.centroid.y);
+          const isDeg = !snap.validation.valid;
+          const exact = !isDeg && st.mode === 'PLAYING' && Math.abs(snap.absAreaGrid - st.level.targetArea) < 0.02;
+          const line1 = isDeg ? 'INVALID (0)' : snap.areaText;
+          const line2 = isDeg
+            ? 'COLLINEAR LOOP'
+            : (st.mode === 'PLAYING'
+              ? (exact ? `EXACT · P ${snap.perimText}` : `TGT ${PlanimeterEngine.formatArea(st.level.targetArea, st.save.unit, Math.min(1, st.save.precision), false)} · P ${snap.perimText}`)
+              : `PERIM ${snap.perimText}`);
           ctx.save();
-          ctx.fillStyle = exact ? 'rgba(12, 68, 56, 0.92)' : 'rgba(6, 16, 32, 0.88)';
-          ctx.strokeStyle = exact ? '#6ff5c8' : 'rgba(228, 185, 92, 0.65)';
+          ctx.fillStyle = isDeg ? 'rgba(96, 28, 26, 0.92)' : (exact ? 'rgba(12, 68, 56, 0.92)' : 'rgba(6, 16, 32, 0.88)');
+          ctx.strokeStyle = isDeg ? '#ff9885' : (exact ? '#6ff5c8' : 'rgba(228, 185, 92, 0.65)');
           ctx.lineWidth = 1.5;
-          const bw = 112;
+          const bw = Math.max(122, line2.length * 6.4 + 24);
           const bh = 38;
           this.roundRectPath(ctx, cw.x - bw * 0.5, cw.y - bh * 0.5, bw, bh, 11);
           ctx.fill();
           ctx.stroke();
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillStyle = exact ? '#c2ffea' : '#ffe6a3';
-          ctx.font = '700 13.5px ui-monospace, Consolas, monospace';
+          ctx.fillStyle = isDeg ? '#ffc6ba' : (exact ? '#c2ffea' : '#ffe6a3');
+          ctx.font = '700 13px ui-monospace, Consolas, monospace';
           ctx.fillText(line1, cw.x, cw.y - 6.5);
-          ctx.fillStyle = 'rgba(205, 224, 240, 0.84)';
+          ctx.fillStyle = 'rgba(205, 224, 240, 0.86)';
           ctx.font = '600 9px ui-monospace, Consolas, monospace';
           ctx.fillText(line2, cw.x, cw.y + 9.5);
           ctx.restore();
@@ -4989,7 +5319,24 @@
         btnTestChime: id('btn-test-chime'),
         toggleGuides: id('toggle-guides'),
         segGrid: id('seg-grid'),
+        segUnit: id('seg-unit'),
+        segPrecision: id('seg-precision'),
         toggleMotion: id('toggle-motion'),
+        btnHudInspector: id('btn-hud-inspector'),
+        inspectorDrawer: id('inspector-drawer'),
+        btnCloseInspector: id('btn-close-inspector'),
+        inspStatus: id('insp-status'),
+        btnInspUnit: id('btn-insp-unit'),
+        btnInspPrec: id('btn-insp-prec'),
+        inspReason: id('insp-reason'),
+        inspArea: id('insp-area'),
+        inspPerim: id('insp-perim'),
+        inspWinding: id('insp-winding'),
+        inspCentroid: id('insp-centroid'),
+        inspBounds: id('insp-bounds'),
+        inspCompact: id('insp-compact'),
+        inspShoelace: id('insp-shoelace'),
+        toggleShoelaceVis: id('toggle-shoelace-vis'),
         labelProgressCount: id('label-progress-count'),
         btnResetSave: id('btn-reset-save'),
         btnHome: id('btn-home'),
@@ -5033,6 +5380,46 @@
       click(u.btnFreeplay, () => s.startFreeplay());
       click(u.btnHudMarimba, () => s.toggleMarimbaDrawer());
       click(u.btnCloseMarimba, () => s.toggleMarimbaDrawer());
+      click(u.btnHudInspector, () => s.toggleInspectorDrawer());
+      click(u.btnCloseInspector, () => s.toggleInspectorDrawer());
+
+      // Measurement unit, precision & Shoelace vector controls
+      const setUnit = code => {
+        if (!Config.UNITS[code]) return;
+        s.save.unit = code;
+        s.persistSave();
+        s.syncSettingsUI();
+        s.syncHUD();
+      };
+      const setPrecision = p => {
+        if (![0, 1, 2].includes(p)) return;
+        s.save.precision = p;
+        s.persistSave();
+        s.syncSettingsUI();
+        s.syncHUD();
+      };
+      if (u.segUnit) {
+        u.segUnit.querySelectorAll('.seg-btn').forEach(btn => {
+          btn.addEventListener('click', () => setUnit(btn.dataset.unit));
+        });
+      }
+      if (u.segPrecision) {
+        u.segPrecision.querySelectorAll('.seg-btn').forEach(btn => {
+          btn.addEventListener('click', () => setPrecision(Number(btn.dataset.prec)));
+        });
+      }
+      click(u.btnInspUnit, () => {
+        const idx = Config.UNIT_ORDER.indexOf(s.save.unit);
+        setUnit(Config.UNIT_ORDER[(idx + 1) % Config.UNIT_ORDER.length]);
+      });
+      click(u.btnInspPrec, () => {
+        setPrecision((s.save.precision + 1) % 3);
+      });
+      click(u.toggleShoelaceVis, () => {
+        s.save.showShoelace = !s.save.showShoelace;
+        s.persistSave();
+        s.syncSettingsUI();
+      });
 
       // Marimba Studio Controls
       click(u.btnMsTarget, () => {
