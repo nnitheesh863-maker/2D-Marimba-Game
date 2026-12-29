@@ -45,10 +45,10 @@
       { id: 'perfect_precision', icon: '◎',  title: 'Exact Integral',      desc: 'Finish any folio with 100% accuracy.' },
       { id: 'spotless_trace',    icon: '✦',  title: 'Steady Stylus',       desc: 'Complete any folio with 0 mistakes.' },
       { id: 'three_star_debut',  icon: '★',  title: 'Virtuoso Note',       desc: 'Earn a 3-star rating on any folio.' },
-      { id: 'halfway_curator',   icon: '◈',  title: 'Lab Curator',         desc: 'Complete 5 different folios.' },
-      { id: 'grand_master',      icon: '♛',  title: 'Grand Planimetrist',  desc: 'Complete all 10 laboratory folios.' },
-      { id: 'star_collector',    icon: '✹',  title: 'Golden Constellation',desc: 'Collect 20 or more total stars.' },
-      { id: 'all_stars',         icon: '❖',  title: 'Flawless Concerto',   desc: 'Earn all 30 stars across every folio.' },
+      { id: 'halfway_curator',   icon: '◈',  title: 'Lab Curator',         desc: 'Complete 3 different folios.' },
+      { id: 'grand_master',      icon: '♛',  title: 'Grand Planimetrist',  desc: 'Complete all 5 laboratory folios.' },
+      { id: 'star_collector',    icon: '✹',  title: 'Golden Constellation',desc: 'Collect 10 or more total stars.' },
+      { id: 'all_stars',         icon: '❖',  title: 'Flawless Concerto',   desc: 'Earn all 15 stars across every folio.' },
       { id: 'replay_scholar',    icon: '↻',  title: 'Dedicated Scholar',   desc: 'Replay a completed folio or beat a best score.' }
     ]),
     NOTES: Object.freeze({
@@ -1860,7 +1860,7 @@
       id: 1,
       title: 'First Resonance',
       shapeType: 'SQUARE',
-      tolerance: 0.75,
+      tolerance: 1.0,
       missionText: 'Trace a closed square around C4 to obtain its target area.',
       targetArea: 9,
       parPerimeter: 12,
@@ -1878,9 +1878,9 @@
       id: 2,
       title: 'Harmonic Gauntlet',
       shapeType: '3-PHASE GAUNTLET',
-      tolerance: 0.5,
-      maxAttempts: 10,
-      timeLimitSec: 360,
+      tolerance: 0.75,
+      maxAttempts: 12,
+      timeLimitSec: 480,
       missionText: 'Phase 1/3: Cut a beveled trapezoid past the dampener to enclose E4 & strike A4.',
       targetArea: 10,
       parPerimeter: 16,
@@ -1900,7 +1900,7 @@
         {
           label: 'BEVELED TRAPEZOID',
           title: 'Phase 1 · Diagonal Bevel',
-          tolerance: 0.5,
+          tolerance: 0.75,
           missionText: 'Phase 1/3: Cut a beveled trapezoid (Area 10) enclosing E4 & striking A4.',
           targetArea: 10,
           parPerimeter: 16,
@@ -1919,7 +1919,7 @@
         {
           label: 'MOVING TARGET',
           title: 'Phase 2 · Moving Target Sweep',
-          tolerance: 0.5,
+          tolerance: 0.75,
           missionText: 'Phase 2/3: Enclose G4 AND capture the oscillating C5 target inside Area 12!',
           targetArea: 12,
           parPerimeter: 16,
@@ -1929,14 +1929,14 @@
           defaultPole: 0,
           bars: [
             { id: 'p2_g4', note: 'G4', type: 'chamber', x: 6.0, y: 4.2, w: 1.25, h: 0.62 },
-            { id: 'p2_c5', note: 'C5', type: 'chamber', x: 6.0, y: 3.0, w: 1.05, h: 0.54, motion: { axis: 'x', origin: 6.0, amp: 1.0, speed: 0.85, phase: 0 } }
+            { id: 'p2_c5', note: 'C5', type: 'chamber', x: 6.0, y: 3.0, w: 1.05, h: 0.54, motion: { axis: 'x', origin: 6.0, amp: 0.85, speed: 0.65, phase: 0 } }
           ],
           dampeners: []
         },
         {
           label: 'GRAND FINALE',
           title: 'Phase 3 · Counterpoint Finale',
-          tolerance: 0.5,
+          tolerance: 0.75,
           missionText: 'Phase 3/3: Switch to Pole B, weave past both dampeners for Area 14 & chime all 4 bars!',
           targetArea: 14,
           parPerimeter: 24,
@@ -1949,7 +1949,7 @@
           defaultPole: 0,
           bars: [
             { id: 'p3_e4', note: 'E4', type: 'chamber', x: 5.5, y: 4.5, w: 0.85, h: 0.58 },
-            { id: 'p3_g4', note: 'G4', type: 'chamber', x: 9.0, y: 3.5, w: 1.15, h: 0.60, motion: { axis: 'y', origin: 3.5, amp: 0.55, speed: 0.9, phase: 0.8 } },
+            { id: 'p3_g4', note: 'G4', type: 'chamber', x: 9.0, y: 3.5, w: 1.15, h: 0.60, motion: { axis: 'y', origin: 3.5, amp: 0.45, speed: 0.65, phase: 0.8 } },
             { id: 'p3_a4', note: 'A4', type: 'strike',  x: 7.0, y: 4.0, w: 1.05, h: 0.50, strikeW: 0.85, strikeH: 0.40 },
             { id: 'p3_c5', note: 'C5', type: 'strike',  x: 6.5, y: 6.0, w: 1.05, h: 0.50, strikeW: 0.85, strikeH: 0.40 }
           ],
@@ -1964,7 +1964,7 @@
       id: 3,
       title: 'Mallet & Chamber',
       shapeType: 'RECTANGLE',
-      tolerance: 0.5,
+      tolerance: 0.75,
       missionText: 'Enclose chamber bar D4 while crossing strike bar A4 on an edge.',
       targetArea: 12,
       parPerimeter: 14,
@@ -1983,7 +1983,7 @@
       id: 4,
       title: 'Felt Dampener',
       shapeType: 'U-BRIDGE',
-      tolerance: 0.5,
+      tolerance: 0.75,
       missionText: 'Route a U-shaped bridge beneath the felt mute to chime C4, E4 & G4.',
       targetArea: 10,
       parPerimeter: 22,
@@ -2005,7 +2005,7 @@
       id: 5,
       title: 'The Pivot Choice',
       shapeType: 'PIVOT REACH',
-      tolerance: 0.5,
+      tolerance: 0.75,
       missionText: 'Switch the planimeter anchor socket to reach and enclose G4 & C5.',
       targetArea: 12,
       parPerimeter: 14,
@@ -2022,131 +2022,7 @@
       ],
       dampeners: [],
       hint: 'Pole A cannot reach C5! Click socket B on the right rim (or press P) to anchor the planimeter closer.'
-    },
-    {
-      id: 6,
-      title: 'Beveled Harmony',
-      shapeType: 'TRAPEZOID',
-      tolerance: 0.5,
-      missionText: 'Cut a precision diagonal bevel past the dampener to strike A4.',
-      targetArea: 10,
-      parPerimeter: 14,
-      L1: 6.0,
-      L2: 6.0,
-      poles: [{ id: 'A', x: 6.0, y: 8.95 }],
-      defaultPole: 0,
-      bars: [
-        { id: 'b1', note: 'D4', type: 'chamber', x: 5.0, y: 3.5, w: 1.1, h: 0.62 },
-        { id: 'b2', note: 'E4', type: 'chamber', x: 6.5, y: 4.4, w: 1.05, h: 0.58 },
-        { id: 'b3', note: 'A4', type: 'strike', x: 7.0, y: 3.0, w: 1.0, h: 0.52, strikeW: 0.72, strikeH: 0.45 }
-      ],
-      dampeners: [
-        { x: 7.35, y: 1.35, w: 1.35, h: 1.35 }
-      ],
-      hint: 'Try a diagonal bevel from (6,2) to (8,4) to slice past the dampener and strike A4 right on the slant.'
-    },
-    {
-      id: 7,
-      title: 'Inner Dead Zone',
-      shapeType: 'ANNULUS BAND',
-      tolerance: 0.5,
-      maxAttempts: 10,
-      missionText: 'Escape the inner dead zone by choosing the optimal central pole.',
-      targetArea: 12,
-      parPerimeter: 16,
-      L1: 4.8,
-      L2: 2.2,
-      poles: [
-        { id: 'A', x: 6.0, y: 4.0 },
-        { id: 'B', x: 0.2, y: 4.0 }
-      ],
-      defaultPole: 1,
-      bars: [
-        { id: 'b1', note: 'C4', type: 'chamber', x: 2.0, y: 2.5, w: 1.1, h: 0.62 },
-        { id: 'b2', note: 'G4', type: 'chamber', x: 2.0, y: 5.5, w: 1.1, h: 0.62 },
-        { id: 'b3', note: 'D5', type: 'strike', x: 3.0, y: 4.0, w: 0.96, h: 0.52, strikeW: 0.78, strikeH: 0.4 }
-      ],
-      dampeners: [],
-      hint: 'Unequal arms create an inner dead-zone ring |L₁−L₂|. Switch to center socket A so all bars sit in the ring!'
-    },
-    {
-      id: 8,
-      title: 'Dual Counterpoint',
-      shapeType: 'STEPPED L',
-      tolerance: 0.5,
-      maxAttempts: 10,
-      missionText: 'Weave between two dampeners to harmonize a 4-bar chord with exact area.',
-      targetArea: 14,
-      parPerimeter: 22,
-      L1: 5.2,
-      L2: 5.2,
-      poles: [
-        { id: 'A', x: -0.9, y: 2.5 },
-        { id: 'B', x: 12.9, y: 5.5 }
-      ],
-      defaultPole: 0,
-      bars: [
-        { id: 'b1', note: 'E4', type: 'chamber', x: 5.5, y: 4.5, w: 0.85, h: 0.6 },
-        { id: 'b2', note: 'G4', type: 'chamber', x: 9.0, y: 3.5, w: 1.15, h: 0.62 },
-        { id: 'b3', note: 'A4', type: 'strike', x: 7.0, y: 4.0, w: 1.05, h: 0.5, strikeW: 0.85, strikeH: 0.4 },
-        { id: 'b4', note: 'C5', type: 'strike', x: 6.5, y: 6.0, w: 1.05, h: 0.5, strikeW: 0.85, strikeH: 0.4 }
-      ],
-      dampeners: [
-        { x: 6.15, y: 2.15, w: 1.7, h: 1.7 },
-        { x: 8.15, y: 5.15, w: 1.7, h: 1.7 }
-      ],
-      hint: 'Anchor at socket B, dip under the first dampener to strike A4, and drop a foot between x=5..8 to hit C5.'
-    },
-    {
-      id: 9,
-      title: 'Figure-Eight Deduction',
-      shapeType: 'FIGURE-8',
-      tolerance: 0.5,
-      maxAttempts: 10,
-      missionText: 'Cross your trace into a bowtie so negative winding subtracts to Area 8.',
-      targetArea: 8,
-      parPerimeter: 30,
-      L1: 6.6,
-      L2: 6.6,
-      poles: [{ id: 'A', x: 6.0, y: 8.95 }],
-      defaultPole: 0,
-      bars: [
-        { id: 'b1', note: 'C4', type: 'chamber', x: 3.0, y: 3.0, w: 1.35, h: 0.68 },
-        { id: 'b2', note: 'G4', type: 'chamber', x: 8.0, y: 3.0, w: 1.25, h: 0.68 },
-        { id: 'b3', note: 'E4', type: 'strike', x: 6.0, y: 3.0, w: 0.9, h: 0.52, strikeW: 0.72, strikeH: 0.4 }
-      ],
-      dampeners: [],
-      hint: 'Cross your path at (6,3) into a bowtie figure-8! Left lobe (+18) minus right lobe (−10) measures net Area 8.'
-    },
-      {
-        id: 10,
-        title: "Luthier's Concerto",
-        shapeType: 'GRAND CROSS',
-        tolerance: 0.5,
-        maxAttempts: 10,
-        missionText: 'Select socket B and trace a symmetric cross framing both dampeners.',
-        targetArea: 16,
-        parPerimeter: 20,
-        L1: 6.2,
-        L2: 3.4,
-        poles: [
-          { id: 'A', x: -0.9, y: 4.0 },
-          { id: 'B', x: 6.0, y: 8.95 },
-          { id: 'C', x: 12.9, y: 4.0 }
-        ],
-        defaultPole: 0,
-        bars: [
-          { id: 'b1', note: 'C4', type: 'chamber', x: 4.0, y: 3.5, w: 1.0, h: 0.6 },
-          { id: 'b2', note: 'E4', type: 'chamber', x: 6.0, y: 4.5, w: 1.0, h: 0.6 },
-          { id: 'b3', note: 'G4', type: 'chamber', x: 8.0, y: 3.5, w: 1.0, h: 0.6 },
-          { id: 'b4', note: 'C5', type: 'strike', x: 6.0, y: 2.0, w: 1.15, h: 0.52, strikeW: 0.9, strikeH: 0.4 }
-        ],
-        dampeners: [
-          { x: 3.15, y: 5.15, w: 1.7, h: 1.2 },
-          { x: 7.15, y: 5.15, w: 1.7, h: 1.2 }
-        ],
-        hint: 'Socket B frames all four bars inside the annulus. Trace a plus-cross shape (Area 16) between the dampeners up to C5!'
-      }
+    }
   ]);
 
   const FREEPLAY_BARS = Object.freeze([
@@ -2583,9 +2459,9 @@
       switch (ach.id) {
         case 'first_resonance':   return this.isLevelCompleted(1) ? 'Ready' : 'Folio I incomplete';
         case 'gauntlet_victor':   return this.isLevelCompleted(2) ? 'Ready' : 'Folio II incomplete';
-        case 'halfway_curator':   return `${done} / 5 folios`;
+        case 'halfway_curator':   return `${done} / 3 folios`;
         case 'grand_master':      return `${done} / ${LevelLibrary.length} folios`;
-        case 'star_collector':    return `${stars} / 20 stars`;
+        case 'star_collector':    return `${stars} / 10 stars`;
         case 'all_stars':         return `${stars} / ${LevelLibrary.length * 3} stars`;
         default:                  return 'Not earned yet';
       }
@@ -2601,9 +2477,9 @@
         perfect_precision: () => (ctx.accuracyPct >= 99.99),
         spotless_trace:    () => (ctx.mistakes === 0),
         three_star_debut:  () => (ctx.stars === 3) || Object.values(this.save.stars).some(s => s >= 3),
-        halfway_curator:   () => done >= 5,
+        halfway_curator:   () => done >= 3,
         grand_master:      () => done >= LevelLibrary.length,
-        star_collector:    () => stars >= 20,
+        star_collector:    () => stars >= 10,
         all_stars:         () => stars >= LevelLibrary.length * 3,
         replay_scholar:    () => !!ctx.isReplay || !!ctx.improvedScore || Object.values(this.save.replays).some(r => r >= 2)
       };
@@ -2777,7 +2653,7 @@
     }
 
     getTotalStars() {
-      return Object.values(this.save.stars).reduce((s, n) => s + (n || 0), 0);
+      return LevelLibrary.reduce((s, lvl) => s + ((this.save.stars && this.save.stars[lvl.id]) || 0), 0);
     }
 
     getActivePoles() {
