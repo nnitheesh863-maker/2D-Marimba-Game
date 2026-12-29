@@ -151,6 +151,16 @@
         <strong id="pb-title">Moving Target Sweep</strong>
       </div>
 
+      <!-- Animated Achievement Unlocked Toast -->
+      <div id="ach-toast" class="ach-toast hidden" role="status" aria-live="polite">
+        <div class="ach-toast-icon" id="ach-toast-icon">★</div>
+        <div class="ach-toast-copy">
+          <span class="ach-toast-eyebrow">ACHIEVEMENT UNLOCKED</span>
+          <strong id="ach-toast-title">First Resonance</strong>
+          <span id="ach-toast-desc" class="ach-toast-desc">Complete Folio I tutorial.</span>
+        </div>
+      </div>
+
       <!-- Live Mission Objective & Progress Card (collapsible, top-left during campaign) -->
       <aside id="mission-card" class="mission-card hidden" aria-label="Mission Objectives">
         <div class="mc-header">
@@ -354,24 +364,65 @@
       </section>
 
       <!-- =========================================================
-           OVERLAY: LEVEL SELECTION (Drafting Folios)
+           OVERLAY: LEVEL SELECTION (Drafting Folios & Achievements)
            ========================================================= -->
       <section id="overlay-levels" class="overlay-screen hidden" aria-label="Level Selection">
-        <div class="glass-card panel-wide">
+        <div class="glass-card panel-wide panel-catalog">
           <div class="card-corner tl" aria-hidden="true"></div>
           <div class="card-corner tr" aria-hidden="true"></div>
           <div class="panel-header">
             <div class="panel-title-group">
               <span class="panel-eyebrow">EXPERIMENT CATALOG</span>
-              <h2>Level Selection</h2>
+              <h2 id="catalog-heading">Level Selection</h2>
             </div>
             <div class="panel-header-right">
-              <button id="btn-unlock-all" class="mini-btn" title="Unlock all folios for free exploration">Unlock All</button>
+              <button id="btn-unlock-all" class="mini-btn" title="Toggle unlocking all folios for free exploration">Unlock All</button>
               <span id="total-stars-badge" class="stars-badge">★ 0 / 30</span>
               <button id="btn-levels-back" class="icon-btn" aria-label="Close Level Selection">&times;</button>
             </div>
           </div>
+
+          <!-- Persistent Progression Summary Telemetry Strip -->
+          <div class="catalog-summary">
+            <div class="cs-stats">
+              <div class="cs-item">
+                <span class="cs-lbl">Completed</span>
+                <strong id="cat-completed">0 / 10</strong>
+              </div>
+              <div class="cs-item">
+                <span class="cs-lbl">Total Score</span>
+                <strong id="cat-total-score">0</strong>
+              </div>
+              <div class="cs-item">
+                <span class="cs-lbl">Avg Accuracy</span>
+                <strong id="cat-avg-acc">—</strong>
+              </div>
+              <div class="cs-item">
+                <span class="cs-lbl">Achievements</span>
+                <strong id="cat-ach-count">0 / 10</strong>
+              </div>
+            </div>
+            <div class="cs-progress-track" aria-label="Overall Campaign Completion">
+              <div id="cat-progress-fill" class="cs-progress-fill" style="width:0%"></div>
+            </div>
+          </div>
+
+          <!-- Catalog View Tabs & Status Filters -->
+          <div class="catalog-toolbar">
+            <div class="catalog-tabs" role="tablist" aria-label="Catalog View">
+              <button id="tab-folios" class="cat-tab active" role="tab" aria-selected="true">Folios <span id="tab-folios-count" class="cat-tab-count">10</span></button>
+              <button id="tab-achievements" class="cat-tab" role="tab" aria-selected="false">Achievements <span id="tab-ach-count" class="cat-tab-count">0/10</span></button>
+            </div>
+            <div id="catalog-filters" class="catalog-filters" aria-label="Filter Folios">
+              <button class="filter-chip active" data-filter="all">All</button>
+              <button class="filter-chip" data-filter="unlocked">Open</button>
+              <button class="filter-chip" data-filter="completed">Completed</button>
+              <button class="filter-chip" data-filter="locked">Locked</button>
+            </div>
+          </div>
+
           <div id="levels-grid" class="levels-grid"></div>
+          <div id="achievements-grid" class="achievements-grid hidden"></div>
         </div>
       </section>
 
@@ -653,9 +704,14 @@
           </div>
           <div id="complete-score-banner" class="score-banner">
             <span class="sb-label">SCORE</span>
-            <strong id="stat-score">1,500</strong>
+            <div class="sb-val-row">
+              <strong id="stat-score">1,500</strong>
+              <span id="stat-new-best" class="new-best-pill hidden">NEW BEST!</span>
+            </div>
             <span id="stat-score-break" class="sb-break">Base 1000 · Acc +500</span>
+            <span id="stat-record-meta" class="sb-record">Best: 1,500 · Best Acc: 100%</span>
           </div>
+          <div id="complete-achievements" class="complete-achievements hidden"></div>
           <div class="complete-stats">
             <div class="stat-box">
               <span class="stat-label">Measured Area</span>

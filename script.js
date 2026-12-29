@@ -34,6 +34,18 @@
     MAX_DT: 0.05,
     SAVE_KEY: 'marimba_planimeter_save_v1',
     ROMAN: ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'],
+    ACHIEVEMENTS: Object.freeze([
+      { id: 'first_resonance',   icon: '♪',  title: 'First Resonance',     desc: 'Complete Folio I and begin your catalog.' },
+      { id: 'gauntlet_victor',   icon: '⚔',  title: 'Gauntlet Victor',     desc: 'Conquer all 3 phases of Folio II.' },
+      { id: 'perfect_precision', icon: '◎',  title: 'Exact Integral',      desc: 'Finish any folio with 100% accuracy.' },
+      { id: 'spotless_trace',    icon: '✦',  title: 'Steady Stylus',       desc: 'Complete any folio with 0 mistakes.' },
+      { id: 'three_star_debut',  icon: '★',  title: 'Virtuoso Note',       desc: 'Earn a 3-star rating on any folio.' },
+      { id: 'halfway_curator',   icon: '◈',  title: 'Lab Curator',         desc: 'Complete 5 different folios.' },
+      { id: 'grand_master',      icon: '♛',  title: 'Grand Planimetrist',  desc: 'Complete all 10 laboratory folios.' },
+      { id: 'star_collector',    icon: '✹',  title: 'Golden Constellation',desc: 'Collect 20 or more total stars.' },
+      { id: 'all_stars',         icon: '❖',  title: 'Flawless Concerto',   desc: 'Earn all 30 stars across every folio.' },
+      { id: 'replay_scholar',    icon: '↻',  title: 'Dedicated Scholar',   desc: 'Replay a completed folio or beat a best score.' }
+    ]),
     NOTES: Object.freeze({
       C4: 261.63, 'C#4': 277.18,
       D4: 293.66, 'D#4': 311.13,
@@ -2137,6 +2149,10 @@
       this.audio.setResonance(this.save.resonance);
       this.audio.setScale(this.save.scale);
       this.audio.setMuted(!!this.save.muted);
+      this.catalogTab = 'folios';
+      this.catalogFilter = 'all';
+      this.achToastQueue = [];
+      this.achToastTimer = null;
       this.fx.reducedMotion = !!this.save.reducedMotion;
       this.syncMuteUI();
       this.syncSettingsUI();
@@ -2147,6 +2163,13 @@
     loadSave() {
       const defaults = {
         stars: {},
+        completed: {},
+        bestScores: {},
+        bestAccuracy: {},
+        bestPerimeter: {},
+        replays: {},
+        achievements: {},
+        lastPlayedIndex: 0,
         unlockedAll: false,
         muted: false,
         volume: 0.72,
@@ -2164,8 +2187,31 @@
         const raw = localStorage.getItem(Config.SAVE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
+          const stars = (parsed.stars && typeof parsed.stars === 'object') ? parsed.stars : {};
+          const completed = (parsed.completed && typeof parsed.completed === 'object') ? { ...parsed.completed } : {};
+          const bestScores = (parsed.bestScores && typeof parsed.bestScores === 'object') ? { ...parsed.bestScores } : {};
+          const bestAccuracy = (parsed.bestAccuracy && typeof parsed.bestAccuracy === 'object') ? { ...parsed.bestAccuracy } : {};
+          const bestPerimeter = (parsed.bestPerimeter && typeof parsed.bestPerimeter === 'object') ? { ...parsed.bestPerimeter } : {};
+          const replays = (parsed.replays && typeof parsed.replays === 'object') ? { ...parsed.replays } : {};
+          const achievements = (parsed.achievements && typeof parsed.achievements === 'object') ? { ...parsed.achievements } : {};
+          // Migrate legacy star-only saves cleanly
+          Object.keys(stars).forEach(k => {
+            if (stars[k] > 0) {
+              completed[k] = true;
+              if (!replays[k]) replays[k] = 1;
+            }
+          });
           return {
-            stars: parsed.stars || {},
+            stars,
+            completed,
+            bestScores,
+            bestAccuracy,
+            bestPerimeter,
+            replays,
+            achievements,
+            lastPlayedIndex: Number.isInteger(parsed.lastPlayedIndex)
+              ? MathUtil.clamp(parsed.lastPlayedIndex, 0, LevelLibrary.length - 1)
+              : 0,
             unlockedAll: !!parsed.unlockedAll,
             muted: !!parsed.muted,
             volume: typeof parsed.volume === 'number' ? MathUtil.clamp(parsed.volume, 0, 1) : 0.72,
@@ -2184,32 +2230,155 @@
       return defaults;
     }
 
+    isLevelCompleted(levelId) {
+      return !!(this.save && (this.save.completed[levelId] || this.save.stars[levelId] > 0));
+    }
+
     isLevelUnlocked(index) {
       if (index === 0) return true;
       if (this.save && this.save.unlockedAll) return true;
       const prevLvl = LevelLibrary[index - 1];
-      return !!(prevLvl && this.save && this.save.stars[prevLvl.id] > 0);
+      return !!(prevLvl && this.isLevelCompleted(prevLvl.id));
     }
 
     getNextPlayableIndex() {
       for (let i = 0; i < LevelLibrary.length; i++) {
-        if (this.isLevelUnlocked(i) && !this.save.stars[LevelLibrary[i].id]) return i;
+        if (this.isLevelUnlocked(i) && !this.isLevelCompleted(LevelLibrary[i].id)) return i;
       }
-      return 0;
+      return this.save && Number.isInteger(this.save.lastPlayedIndex)
+        ? MathUtil.clamp(this.save.lastPlayedIndex, 0, LevelLibrary.length - 1)
+        : 0;
+    }
+
+    getCompletedCount() {
+      return LevelLibrary.reduce((n, lvl) => n + (this.isLevelCompleted(lvl.id) ? 1 : 0), 0);
+    }
+
+    getTotalBestScore() {
+      return LevelLibrary.reduce((sum, lvl) => sum + (this.save.bestScores[lvl.id] || 0), 0);
+    }
+
+    getAverageBestAccuracy() {
+      const vals = LevelLibrary
+        .map(lvl => this.save.bestAccuracy[lvl.id])
+        .filter(v => typeof v === 'number' && !Number.isNaN(v));
+      if (!vals.length) return null;
+      return vals.reduce((a, b) => a + b, 0) / vals.length;
+    }
+
+    getUnlockedAchievementCount() {
+      return Config.ACHIEVEMENTS.reduce((n, a) => n + (this.save.achievements[a.id] ? 1 : 0), 0);
+    }
+
+    getAchievementProgress(ach) {
+      const earned = this.save.achievements[ach.id];
+      if (earned) {
+        try {
+          const d = new Date(earned.unlockedAt);
+          const dateStr = isNaN(d.getTime()) ? 'Unlocked' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+          return `Unlocked · ${dateStr}`;
+        } catch (_) {
+          return 'Unlocked';
+        }
+      }
+      const done = this.getCompletedCount();
+      const stars = this.getTotalStars();
+      switch (ach.id) {
+        case 'first_resonance':   return this.isLevelCompleted(1) ? 'Ready' : 'Folio I incomplete';
+        case 'gauntlet_victor':   return this.isLevelCompleted(2) ? 'Ready' : 'Folio II incomplete';
+        case 'halfway_curator':   return `${done} / 5 folios`;
+        case 'grand_master':      return `${done} / ${LevelLibrary.length} folios`;
+        case 'star_collector':    return `${stars} / 20 stars`;
+        case 'all_stars':         return `${stars} / ${LevelLibrary.length * 3} stars`;
+        default:                  return 'Not earned yet';
+      }
+    }
+
+    evaluateAchievements(ctx = {}) {
+      const newlyUnlocked = [];
+      const done = this.getCompletedCount();
+      const stars = this.getTotalStars();
+      const checks = {
+        first_resonance:   () => this.isLevelCompleted(1),
+        gauntlet_victor:   () => this.isLevelCompleted(2),
+        perfect_precision: () => (ctx.accuracyPct >= 99.99),
+        spotless_trace:    () => (ctx.mistakes === 0),
+        three_star_debut:  () => (ctx.stars === 3) || Object.values(this.save.stars).some(s => s >= 3),
+        halfway_curator:   () => done >= 5,
+        grand_master:      () => done >= LevelLibrary.length,
+        star_collector:    () => stars >= 20,
+        all_stars:         () => stars >= LevelLibrary.length * 3,
+        replay_scholar:    () => !!ctx.isReplay || !!ctx.improvedScore || Object.values(this.save.replays).some(r => r >= 2)
+      };
+
+      const now = Date.now();
+      for (const ach of Config.ACHIEVEMENTS) {
+        if (this.save.achievements[ach.id]) continue;
+        const fn = checks[ach.id];
+        if (fn && fn()) {
+          this.save.achievements[ach.id] = { unlockedAt: now };
+          newlyUnlocked.push(ach);
+        }
+      }
+      if (newlyUnlocked.length > 0) {
+        this.persistSave();
+        newlyUnlocked.forEach(a => this.queueAchievementToast(a));
+      }
+      return newlyUnlocked;
+    }
+
+    queueAchievementToast(ach) {
+      this.achToastQueue.push(ach);
+      if (!this.achToastTimer) this.showNextAchievementToast();
+    }
+
+    showNextAchievementToast() {
+      const el = this.ui.achToast;
+      if (!el || !this.achToastQueue.length) {
+        this.achToastTimer = null;
+        if (el) el.classList.add('hidden');
+        return;
+      }
+      const ach = this.achToastQueue.shift();
+      if (this.ui.achToastIcon) this.ui.achToastIcon.textContent = ach.icon;
+      if (this.ui.achToastTitle) this.ui.achToastTitle.textContent = ach.title;
+      if (this.ui.achToastDesc) this.ui.achToastDesc.textContent = ach.desc;
+      el.classList.remove('hidden');
+      // Retrigger animation cleanly
+      el.style.animation = 'none';
+      void el.offsetWidth;
+      el.style.animation = '';
+      if (this.audio && this.audio.playCommandSuccess) {
+        this.audio.playCommandSuccess('G5');
+      }
+      this.achToastTimer = setTimeout(() => {
+        el.classList.add('hidden');
+        this.achToastTimer = setTimeout(() => {
+          this.achToastTimer = null;
+          this.showNextAchievementToast();
+        }, 180);
+      }, 2800);
     }
 
     syncMenuSummary() {
       const total = this.getTotalStars();
       const max = LevelLibrary.length * 3;
+      const done = this.getCompletedCount();
+      const achCount = this.getUnlockedAchievementCount();
       if (this.ui.menuStarsSummary) {
-        this.ui.menuStarsSummary.textContent = `${total} / ${max} STARS`;
+        this.ui.menuStarsSummary.textContent =
+          `${total} / ${max} STARS · ${done}/${LevelLibrary.length} DONE · ${achCount}/${Config.ACHIEVEMENTS.length} BADGES`;
       }
       if (this.ui.playBtnTag) {
         const nextIdx = this.getNextPlayableIndex();
-        this.ui.playBtnTag.textContent = `Folio ${Config.ROMAN[nextIdx]}`;
+        this.ui.playBtnTag.textContent = done >= LevelLibrary.length
+          ? `Replay ${Config.ROMAN[nextIdx]}`
+          : `Folio ${Config.ROMAN[nextIdx]}`;
       }
       if (this.ui.labelProgressCount) {
-        this.ui.labelProgressCount.textContent = `${total} / ${max} stars recorded`;
+        const bestSum = this.getTotalBestScore();
+        this.ui.labelProgressCount.textContent =
+          `${done}/${LevelLibrary.length} folios · ${total}/${max} stars · ${bestSum.toLocaleString()} pts · ${achCount} badges`;
       }
     }
 
@@ -2270,7 +2439,18 @@
 
     resetProgress() {
       this.save.stars = {};
+      this.save.completed = {};
+      this.save.bestScores = {};
+      this.save.bestAccuracy = {};
+      this.save.bestPerimeter = {};
+      this.save.replays = {};
+      this.save.achievements = {};
+      this.save.lastPlayedIndex = 0;
       this.save.unlockedAll = false;
+      this.achToastQueue = [];
+      clearTimeout(this.achToastTimer);
+      this.achToastTimer = null;
+      if (this.ui.achToast) this.ui.achToast.classList.add('hidden');
       this.persistSave();
       this.syncMenuSummary();
       if (this.mode === 'LEVEL_SELECT') this.renderLevelSelectGrid();
@@ -2711,6 +2891,8 @@
     startLevel(index) {
       this.levelIndex = MathUtil.clamp(index, 0, LevelLibrary.length - 1);
       this.baseLevel = LevelLibrary[this.levelIndex];
+      this.save.lastPlayedIndex = this.levelIndex;
+      this.persistSave();
       this.phaseIndex = 0;
       this.totalPhases = Array.isArray(this.baseLevel.phases) ? this.baseLevel.phases.length : 1;
       this.maxAttempts = typeof this.baseLevel.maxAttempts === 'number' ? this.baseLevel.maxAttempts : 0;
@@ -3415,21 +3597,41 @@
         if (perim <= this.level.parPerimeter + 2.5 && (this.mistakes || 0) <= 3) stars = 2;
         if (Math.abs(absA - target) <= 0.02 && perim <= this.level.parPerimeter + 0.15 && (this.mistakes || 0) <= 1) stars = 3;
 
-        const prevBest = this.save.stars[this.level.id] || 0;
-        const wasLockedNext = this.levelIndex < LevelLibrary.length - 1 && !this.isLevelUnlocked(this.levelIndex + 1);
-        if (stars > prevBest) {
-          this.save.stars[this.level.id] = stars;
-          this.persistSave();
-          this.syncMenuSummary();
-        }
-        this.showMissionFeedback(`✓ Challenge complete · ${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}% accuracy!`, true);
-
         const basePts = this.totalPhases > 1 ? 1500 : 1000;
         const accPts = Math.round(accuracyPct * 5);
         const parPts = perim <= this.level.parPerimeter + 0.15 ? 250 : 0;
         const attPts = this.maxAttempts > 0 ? this.attemptsLeft * 100 : 0;
         const cleanPts = (this.mistakes || 0) === 0 ? 250 : (this.mistakes === 1 ? 120 : 0);
         const totalScore = basePts + accPts + parPts + cleanPts + attPts;
+
+        const lvlId = this.level.id;
+        const isReplay = this.isLevelCompleted(lvlId);
+        const prevBest = this.save.stars[lvlId] || 0;
+        const prevBestScore = this.save.bestScores[lvlId] || 0;
+        const prevBestAcc = typeof this.save.bestAccuracy[lvlId] === 'number' ? this.save.bestAccuracy[lvlId] : -1;
+        const prevBestPerim = typeof this.save.bestPerimeter[lvlId] === 'number' ? this.save.bestPerimeter[lvlId] : Infinity;
+        const wasLockedNext = this.levelIndex < LevelLibrary.length - 1 && !this.isLevelUnlocked(this.levelIndex + 1);
+        const isNewBestScore = totalScore > prevBestScore && prevBestScore > 0;
+        const improvedScore = totalScore > prevBestScore;
+
+        this.save.completed[lvlId] = true;
+        this.save.replays[lvlId] = (this.save.replays[lvlId] || 0) + 1;
+        if (stars > prevBest) this.save.stars[lvlId] = stars;
+        if (totalScore > prevBestScore) this.save.bestScores[lvlId] = totalScore;
+        if (accuracyPct > prevBestAcc) this.save.bestAccuracy[lvlId] = Math.round(accuracyPct * 10) / 10;
+        if (perim < prevBestPerim) this.save.bestPerimeter[lvlId] = Math.round(perim * 100) / 100;
+        this.persistSave();
+
+        const newAchievements = this.evaluateAchievements({
+          levelId: lvlId,
+          accuracyPct,
+          mistakes: this.mistakes || 0,
+          stars,
+          isReplay,
+          improvedScore: isNewBestScore
+        });
+        this.syncMenuSummary();
+        this.showMissionFeedback(`✓ Challenge complete · ${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}% accuracy!`, true);
 
         const notes = requiredBars.map(b => b.note);
         this.audio.playVictoryChord(notes);
@@ -3448,7 +3650,7 @@
 
         this.ui.completeEyebrow.textContent =
           this.level.id === 1 ? 'Tutorial Complete!' :
-          (this.levelIndex === LevelLibrary.length - 1 ? 'Grand Concerto Complete!' : 'Folio Harmonized');
+          (this.levelIndex === LevelLibrary.length - 1 ? 'Grand Concerto Complete!' : (isReplay ? 'Replay Complete!' : 'Folio Harmonized'));
         this.ui.completeTitle.textContent = this.level.title;
         this.ui.completeStars.innerHTML = [1, 2, 3].map(s =>
           s <= stars ? '<span class="star-on">★</span>' : '<span>★</span>'
@@ -3461,12 +3663,26 @@
           }
         }
         if (this.ui.statScore) this.ui.statScore.textContent = totalScore.toLocaleString();
+        if (this.ui.statNewBest) this.ui.statNewBest.classList.toggle('hidden', !improvedScore);
         if (this.ui.statScoreBreak) {
           const parts = [`Base ${basePts}`, `Acc +${accPts}`];
           if (parPts) parts.push(`Par +${parPts}`);
           if (attPts) parts.push(`Left +${attPts}`);
           if (cleanPts) parts.push(`Clean +${cleanPts}`);
           this.ui.statScoreBreak.textContent = parts.join(' · ');
+        }
+        if (this.ui.statRecordMeta) {
+          const bestSc = this.save.bestScores[lvlId] || totalScore;
+          const bestAc = this.save.bestAccuracy[lvlId];
+          const plays = this.save.replays[lvlId] || 1;
+          this.ui.statRecordMeta.textContent =
+            `Best: ${bestSc.toLocaleString()} · Best Acc: ${bestAc}% · Plays: ${plays}`;
+        }
+        if (this.ui.completeAchievements) {
+          this.ui.completeAchievements.classList.toggle('hidden', newAchievements.length === 0);
+          this.ui.completeAchievements.innerHTML = newAchievements.map(a =>
+            `<span class="complete-ach-chip">${a.icon} ${a.title}</span>`
+          ).join('');
         }
         this.ui.statArea.textContent = PlanimeterEngine.formatArea(absA, this.save.unit, this.save.precision);
         if (this.ui.statAccuracy) this.ui.statAccuracy.textContent = `${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}%`;
@@ -3708,26 +3924,119 @@
     }
 
     renderLevelSelectGrid() {
-      const grid = this.ui.levelsGrid;
-      this.ui.totalStarsBadge.textContent = `★ ${this.getTotalStars()} / ${LevelLibrary.length * 3}`;
-      grid.innerHTML = LevelLibrary.map((lvl, idx) => {
-        const stars = this.save.stars[lvl.id] || 0;
-        const unlocked = this.isLevelUnlocked(idx);
+      const ui = this.ui;
+      const doneCount = this.getCompletedCount();
+      const totalStars = this.getTotalStars();
+      const maxStars = LevelLibrary.length * 3;
+      const totalScore = this.getTotalBestScore();
+      const avgAcc = this.getAverageBestAccuracy();
+      const achCount = this.getUnlockedAchievementCount();
+      const pct = Math.round((doneCount / LevelLibrary.length) * 100);
+
+      if (ui.totalStarsBadge) ui.totalStarsBadge.textContent = `★ ${totalStars} / ${maxStars}`;
+      if (ui.catCompleted) ui.catCompleted.textContent = `${doneCount} / ${LevelLibrary.length}`;
+      if (ui.catTotalScore) ui.catTotalScore.textContent = totalScore.toLocaleString();
+      if (ui.catAvgAcc) ui.catAvgAcc.textContent = avgAcc === null ? '—' : `${avgAcc.toFixed(avgAcc === 100 ? 0 : 1)}%`;
+      if (ui.catAchCount) ui.catAchCount.textContent = `${achCount} / ${Config.ACHIEVEMENTS.length}`;
+      if (ui.catProgressFill) ui.catProgressFill.style.width = `${pct}%`;
+      if (ui.tabAchCount) ui.tabAchCount.textContent = `${achCount}/${Config.ACHIEVEMENTS.length}`;
+      if (ui.tabFoliosCount) ui.tabFoliosCount.textContent = `${doneCount}/${LevelLibrary.length}`;
+      if (ui.btnUnlockAll) {
+        ui.btnUnlockAll.textContent = this.save.unlockedAll ? 'Lock Mode' : 'Unlock All';
+        ui.btnUnlockAll.classList.toggle('active', !!this.save.unlockedAll);
+      }
+
+      const showAch = this.catalogTab === 'achievements';
+      if (ui.catalogHeading) ui.catalogHeading.textContent = showAch ? 'Achievements' : 'Level Selection';
+      if (ui.tabFolios) {
+        ui.tabFolios.classList.toggle('active', !showAch);
+        ui.tabFolios.setAttribute('aria-selected', String(!showAch));
+      }
+      if (ui.tabAchievements) {
+        ui.tabAchievements.classList.toggle('active', showAch);
+        ui.tabAchievements.setAttribute('aria-selected', String(showAch));
+      }
+      if (ui.catalogFilters) ui.catalogFilters.classList.toggle('hidden', showAch);
+      if (ui.levelsGrid) ui.levelsGrid.classList.toggle('hidden', showAch);
+      if (ui.achievementsGrid) ui.achievementsGrid.classList.toggle('hidden', !showAch);
+
+      if (showAch) {
+        this.renderAchievementsGrid();
+        return;
+      }
+
+      const filter = this.catalogFilter || 'all';
+      if (ui.catalogFilters) {
+        ui.catalogFilters.querySelectorAll('.filter-chip').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.filter === filter);
+        });
+      }
+
+      const entries = LevelLibrary.map((lvl, idx) => ({
+        lvl,
+        idx,
+        stars: this.save.stars[lvl.id] || 0,
+        done: this.isLevelCompleted(lvl.id),
+        unlocked: this.isLevelUnlocked(idx)
+      })).filter(e => {
+        if (filter === 'unlocked') return e.unlocked && !e.done;
+        if (filter === 'completed') return e.done;
+        if (filter === 'locked') return !e.unlocked;
+        return true;
+      });
+
+      const grid = ui.levelsGrid;
+      if (!entries.length) {
+        grid.innerHTML = `<div class="catalog-empty">No folios match the <strong>${filter}</strong> filter yet.</div>`;
+        return;
+      }
+
+      const nextPlayable = this.getNextPlayableIndex();
+      grid.innerHTML = entries.map((e, visIdx) => {
+        const { lvl, idx, stars, done, unlocked } = e;
         const classes = ['level-tile'];
-        if (stars > 0) classes.push('completed');
-        if (idx === this.levelIndex && unlocked) classes.push('current');
+        if (done) classes.push('completed');
+        if (idx === nextPlayable && unlocked && !done) classes.push('current');
         if (!unlocked) classes.push('locked');
+
         const starHtml = [1, 2, 3].map(s =>
           `<span class="${s <= stars ? 'earned' : ''}">★</span>`
         ).join('');
+        const statusPill = done
+          ? '<span class="tile-status-pill pill-done">DONE</span>'
+          : (unlocked
+            ? '<span class="tile-status-pill pill-open">OPEN</span>'
+            : '<span class="tile-status-pill pill-lock">LOCK</span>');
+        const bestSc = this.save.bestScores[lvl.id] || 0;
+        const bestAcc = this.save.bestAccuracy[lvl.id];
+        const plays = this.save.replays[lvl.id] || 0;
+        const hasPhases = Array.isArray(lvl.phases) && lvl.phases.length > 1;
+        const recordRow = done ? `
+          <div class="tile-records">
+            <span class="tile-rec-chip rec-gold">BEST ${bestSc.toLocaleString()}</span>
+            ${typeof bestAcc === 'number' ? `<span class="tile-rec-chip">${bestAcc}%</span>` : ''}
+            ${plays > 0 ? `<span class="tile-rec-chip">${plays}×</span>` : ''}
+          </div>
+        ` : (hasPhases ? `<div class="tile-records"><span class="tile-rec-chip rec-gold">${lvl.phases.length} PHASES</span><span class="tile-rec-chip">${lvl.maxAttempts} TRIES</span></div>` : '');
+        const actionLine = !unlocked
+          ? `<span>Complete Folio ${Config.ROMAN[idx - 1]}</span><span>🔒</span>`
+          : (done
+            ? `<span>Replay Folio</span><span>↻</span>`
+            : `<span>Begin Folio</span><span>→</span>`);
+
         return `
-          <button class="${classes.join(' ')}" data-level-idx="${idx}" ${unlocked ? '' : 'disabled'}>
+          <button class="${classes.join(' ')}" style="--card-idx:${visIdx}" data-level-idx="${idx}" ${unlocked ? '' : 'disabled'}>
             <div class="level-tile-top">
-              <span class="tile-num">${Config.ROMAN[idx]}</span>
+              <div class="tile-num-wrap">
+                <span class="tile-num">${Config.ROMAN[idx]}</span>
+                ${statusPill}
+              </div>
               ${unlocked ? `<span class="tile-stars">${starHtml}</span>` : `<span class="tile-lock">🔒</span>`}
             </div>
             <div class="tile-title">${lvl.title}</div>
-            <div class="tile-meta">${unlocked ? `Area ${lvl.targetArea} u² · ${lvl.shapeType}` : `Complete Folio ${Config.ROMAN[idx - 1]}`}</div>
+            <div class="tile-meta">${unlocked ? `Area ${lvl.targetArea} u² · ${lvl.shapeType}` : `Sequential unlock`}</div>
+            ${recordRow}
+            <div class="tile-action">${actionLine}</div>
           </button>
         `;
       }).join('');
@@ -3739,6 +4048,24 @@
           this.startLevel(parseInt(btn.dataset.levelIdx, 10));
         });
       });
+    }
+
+    renderAchievementsGrid() {
+      const grid = this.ui.achievementsGrid;
+      if (!grid) return;
+      grid.innerHTML = Config.ACHIEVEMENTS.map((ach, idx) => {
+        const earned = !!this.save.achievements[ach.id];
+        return `
+          <div class="ach-card${earned ? ' earned' : ''}" style="--card-idx:${idx}">
+            <div class="ach-icon">${ach.icon}</div>
+            <div class="ach-body">
+              <span class="ach-title">${ach.title}</span>
+              <span class="ach-desc">${ach.desc}</span>
+              <span class="ach-meta">${this.getAchievementProgress(ach)}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
     }
   }
 
@@ -6440,6 +6767,25 @@
         btnPlay: id('btn-play'),
         btnOpenLevels: id('btn-open-levels'),
         btnUnlockAll: id('btn-unlock-all'),
+        catalogHeading: id('catalog-heading'),
+        catCompleted: id('cat-completed'),
+        catTotalScore: id('cat-total-score'),
+        catAvgAcc: id('cat-avg-acc'),
+        catAchCount: id('cat-ach-count'),
+        catProgressFill: id('cat-progress-fill'),
+        tabFolios: id('tab-folios'),
+        tabFoliosCount: id('tab-folios-count'),
+        tabAchievements: id('tab-achievements'),
+        tabAchCount: id('tab-ach-count'),
+        catalogFilters: id('catalog-filters'),
+        achievementsGrid: id('achievements-grid'),
+        achToast: id('ach-toast'),
+        achToastIcon: id('ach-toast-icon'),
+        achToastTitle: id('ach-toast-title'),
+        achToastDesc: id('ach-toast-desc'),
+        statNewBest: id('stat-new-best'),
+        statRecordMeta: id('stat-record-meta'),
+        completeAchievements: id('complete-achievements'),
         tutorialBanner: id('tutorial-banner'),
         tutSteps: id('tut-steps'),
         tutTitle: id('tut-title'),
@@ -6568,11 +6914,31 @@
       click(u.btnMcChord, () => s.auditionMissionChord());
       click(u.btnTutSkip, () => s.dismissTutorial());
       click(u.btnUnlockAll, () => {
-        s.save.unlockedAll = true;
+        s.save.unlockedAll = !s.save.unlockedAll;
         s.persistSave();
         s.renderLevelSelectGrid();
-        this.audio.playCommandSuccess('E5');
+        this.audio.playCommandSuccess(s.save.unlockedAll ? 'E5' : 'A4');
       });
+      click(u.tabFolios, () => {
+        s.catalogTab = 'folios';
+        s.renderLevelSelectGrid();
+        this.audio.playPeg(1);
+      });
+      click(u.tabAchievements, () => {
+        s.catalogTab = 'achievements';
+        s.renderLevelSelectGrid();
+        this.audio.playPeg(3);
+      });
+      if (u.catalogFilters) {
+        u.catalogFilters.querySelectorAll('.filter-chip').forEach(btn => {
+          btn.addEventListener('click', () => {
+            this.audio.unlock();
+            s.catalogFilter = btn.dataset.filter || 'all';
+            s.renderLevelSelectGrid();
+            this.audio.playPeg(0);
+          });
+        });
+      }
       click(u.btnMcKeys, () => s.toggleMarimbaDrawer());
       click(u.btnMcMath, () => s.toggleInspectorDrawer());
 
