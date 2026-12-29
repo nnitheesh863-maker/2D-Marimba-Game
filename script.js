@@ -296,6 +296,127 @@
   };
 
   /* -------------------------------------------------------------------
+     2b. CAMERA 2D — Zoom, Pan, World Coords & Screen-to-World Mapping
+     ------------------------------------------------------------------- */
+  class Camera2D {
+    constructor(worldW, worldH) {
+      this.worldW = worldW;
+      this.worldH = worldH;
+      this.defaultX = worldW * 0.5;
+      this.defaultY = worldH * 0.5;
+      this.minZoom = 0.65;
+      this.maxZoom = 3.0;
+
+      this.x = this.defaultX;
+      this.y = this.defaultY;
+      this.zoom = 1.0;
+      this.targetX = this.defaultX;
+      this.targetY = this.defaultY;
+      this.targetZoom = 1.0;
+
+      this.viewW = worldW;
+      this.viewH = worldH;
+      this.baseScale = 1.0;
+    }
+
+    setViewport(viewW, viewH) {
+      this.viewW = Math.max(1, viewW);
+      this.viewH = Math.max(1, viewH);
+      this.baseScale = Math.min(this.viewW / this.worldW, this.viewH / this.worldH);
+    }
+
+    getEffectiveScale() {
+      return this.baseScale * this.zoom;
+    }
+
+    getTargetScale() {
+      return this.baseScale * this.targetZoom;
+    }
+
+    clampTargets() {
+      this.targetZoom = MathUtil.clamp(this.targetZoom, this.minZoom, this.maxZoom);
+      // Generous world pan limits so the measurement board can never be lost off-screen
+      const padX = this.worldW * 0.42;
+      const padY = this.worldH * 0.42;
+      this.targetX = MathUtil.clamp(this.targetX, this.defaultX - padX, this.defaultX + padX);
+      this.targetY = MathUtil.clamp(this.targetY, this.defaultY - padY, this.defaultY + padY);
+    }
+
+    /** Exact conversion from canvas CSS pixel coordinates -> logical world coordinates */
+    screenToWorld(sx, sy, useTarget = false) {
+      const s = useTarget ? this.getTargetScale() : this.getEffectiveScale();
+      const cx = useTarget ? this.targetX : this.x;
+      const cy = useTarget ? this.targetY : this.y;
+      return {
+        x: cx + (sx - this.viewW * 0.5) / s,
+        y: cy + (sy - this.viewH * 0.5) / s
+      };
+    }
+
+    /** Exact conversion from logical world coordinates -> canvas CSS pixel coordinates */
+    worldToScreen(wx, wy, useTarget = false) {
+      const s = useTarget ? this.getTargetScale() : this.getEffectiveScale();
+      const cx = useTarget ? this.targetX : this.x;
+      const cy = useTarget ? this.targetY : this.y;
+      return {
+        x: this.viewW * 0.5 + (wx - cx) * s,
+        y: this.viewH * 0.5 + (wy - cy) * s
+      };
+    }
+
+    /** Zoom around a fixed screen anchor point (keeps world point pinned under cursor!) */
+    zoomAt(factor, sx, sy) {
+      const anchorWorld = this.screenToWorld(sx, sy, true);
+      this.targetZoom = MathUtil.clamp(this.targetZoom * factor, this.minZoom, this.maxZoom);
+      const nextScale = this.getTargetScale();
+      this.targetX = anchorWorld.x - (sx - this.viewW * 0.5) / nextScale;
+      this.targetY = anchorWorld.y - (sy - this.viewH * 0.5) / nextScale;
+      this.clampTargets();
+    }
+
+    /** Pan camera by a delta expressed in screen CSS pixels */
+    panByScreenDelta(dsx, dsy) {
+      const s = this.getTargetScale();
+      this.targetX -= dsx / s;
+      this.targetY -= dsy / s;
+      this.clampTargets();
+    }
+
+    reset(immediate = false) {
+      this.targetX = this.defaultX;
+      this.targetY = this.defaultY;
+      this.targetZoom = 1.0;
+      if (immediate) {
+        this.x = this.defaultX;
+        this.y = this.defaultY;
+        this.zoom = 1.0;
+      }
+    }
+
+    /** Frame-rate independent smooth exponential damping */
+    update(dt, instant = false) {
+      if (instant) {
+        this.x = this.targetX;
+        this.y = this.targetY;
+        this.zoom = this.targetZoom;
+        return;
+      }
+      const k = 1 - Math.exp(-16 * dt);
+      this.x = MathUtil.lerp(this.x, this.targetX, k);
+      this.y = MathUtil.lerp(this.y, this.targetY, k);
+      this.zoom = MathUtil.lerp(this.zoom, this.targetZoom, k);
+    }
+
+    /** Apply camera transform to Canvas 2D context (world space pixel-locked!) */
+    applyTransform(ctx, shakeX = 0, shakeY = 0) {
+      const s = this.getEffectiveScale();
+      ctx.translate(this.viewW * 0.5 + shakeX * s, this.viewH * 0.5 + shakeY * s);
+      ctx.scale(s, s);
+      ctx.translate(-this.x, -this.y);
+    }
+  }
+
+  /* -------------------------------------------------------------------
      3. COLLISION SYSTEM
      ------------------------------------------------------------------- */
   const CollisionSystem = {
@@ -1030,6 +1151,7 @@
       this.resetConfirmArmed = false;
       this.resetConfirmTimer = null;
       this.onSettingsChanged = null;
+      this.onResetView = null;
       this.audio.setVolume(this.save.volume);
       this.audio.setMuted(!!this.save.muted);
       this.fx.reducedMotion = !!this.save.reducedMotion;
@@ -1179,6 +1301,7 @@
 
       s.hudTop.classList.toggle('hidden', !showBoardHud);
       s.hudBottom.classList.toggle('hidden', !showBoardHud);
+      if (s.cameraDock) s.cameraDock.classList.toggle('hidden', newMode !== 'PLAYING' && newMode !== 'FREEPLAY');
       s.freeplayBar.classList.toggle('hidden', newMode !== 'FREEPLAY');
       s.overlayMenu.classList.toggle('hidden', newMode !== 'MENU');
       s.overlayLevels.classList.toggle('hidden', newMode !== 'LEVEL_SELECT');
@@ -1220,6 +1343,7 @@
       this.lastTickUnit = 0;
       this.cancelPendingWin();
       this.fx.reset();
+      if (this.onResetView) this.onResetView();
       this.ui.hintBanner.classList.add('hidden');
       this.setMode('PLAYING');
       this.ui.footerStatus.textContent =
@@ -1248,6 +1372,7 @@
       this.activeBars = new Set();
       this.movingPoleMode = false;
       this.fx.reset();
+      if (this.onResetView) this.onResetView();
       this.ui.hintBanner.classList.add('hidden');
       this.setMode('FREEPLAY');
       this.ui.footerStatus.textContent = 'Freeplay: Tap rosewood bars to jam, or trace loops to measure area.';
@@ -1676,29 +1801,67 @@
   }
 
   /* -------------------------------------------------------------------
-     8. INPUT CONTROLLER — Mouse, Touch Drag, Right-Click & Keyboard
+     8. INPUT CONTROLLER — Mouse, Touch Pinch/Pan, Wheel Zoom & Keyboard
      ------------------------------------------------------------------- */
   class InputController {
-    constructor(canvas, state, renderer) {
+    constructor(canvas, state, renderer, camera) {
       this.canvas = canvas;
       this.state = state;
       this.renderer = renderer;
+      this.camera = camera;
       this.draggedLastPegKey = null;
+
+      // Camera interaction state
+      this.panMode = false;
+      this.isPanning = false;
+      this.panPointerId = null;
+      this.lastPanScreen = { x: 0, y: 0 };
+      this.activeTouches = new Map();
+      this.lastPinchDist = 0;
+
       this.bindEvents();
     }
 
-    pointerToGrid(clientX, clientY) {
+    setPanMode(enabled) {
+      this.panMode = !!enabled;
+      if (this.state.ui.btnCamPan) {
+        this.state.ui.btnCamPan.classList.toggle('active', this.panMode);
+      }
+      this.refreshCursor();
+    }
+
+    refreshCursor() {
+      const st = this.state;
+      this.canvas.classList.toggle('cursor-grabbing', this.isPanning);
+      const shouldGrab = !this.isPanning && (this.panMode || (
+        (st.mode === 'PLAYING' || st.mode === 'FREEPLAY') &&
+        !st.hoverPeg && st.hoverPole < 0 && !st.movingPoleMode
+      ));
+      this.canvas.classList.toggle('cursor-grab', shouldGrab);
+    }
+
+    screenPos(clientX, clientY) {
       const rect = this.canvas.getBoundingClientRect();
-      const sx = clientX - rect.left;
-      const sy = clientY - rect.top;
-      const world = this.renderer.screenToWorld(sx, sy);
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    }
+
+    pointerToGrid(clientX, clientY) {
+      const s = this.screenPos(clientX, clientY);
+      const world = this.camera.screenToWorld(s.x, s.y);
       return worldToGrid(world.x, world.y);
+    }
+
+    updateCoordReadout(gx, gy) {
+      const el = this.state.ui.camCoords;
+      if (!el) return;
+      el.textContent = `(${gx.toFixed(1)}, ${gy.toFixed(1)})`;
     }
 
     updateHover(gx, gy) {
       const st = this.state;
       st.cursorGrid.x = MathUtil.clamp(gx, -1.6, Config.GRID_COLS + 1.6);
       st.cursorGrid.y = MathUtil.clamp(gy, -1.5, Config.GRID_ROWS + 1.5);
+      this.updateCoordReadout(gx, gy);
 
       if (st.movingPoleMode && st.mode === 'FREEPLAY') {
         st.polePos.x = MathUtil.clamp(gx, -1.3, Config.GRID_COLS + 1.3);
@@ -1723,15 +1886,58 @@
       } else {
         st.hoverStatus = { ok: true, reason: '' };
       }
+      this.refreshCursor();
     }
 
     bindEvents() {
       this.canvas.addEventListener('contextmenu', e => e.preventDefault());
 
+      // Mouse wheel zoom anchored accurately at the pointer position
+      this.canvas.addEventListener('wheel', e => {
+        const st = this.state;
+        if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
+        e.preventDefault();
+        const sp = this.screenPos(e.clientX, e.clientY);
+        const factor = Math.exp(-e.deltaY * 0.0014);
+        this.camera.zoomAt(factor, sp.x, sp.y);
+      }, { passive: false });
+
+      // Double-click empty space resets camera cleanly
+      this.canvas.addEventListener('dblclick', e => {
+        const st = this.state;
+        if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
+        const g = this.pointerToGrid(e.clientX, e.clientY);
+        if (!CollisionSystem.findNearestPeg(g.x, g.y, 0.48) &&
+            CollisionSystem.findHitPole(g.x, g.y, st.getActivePoles(), 0.5) < 0) {
+          this.camera.reset();
+        }
+      });
+
       this.canvas.addEventListener('pointerdown', e => {
         const st = this.state;
         if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
         st.audio.unlock();
+
+        const sp = this.screenPos(e.clientX, e.clientY);
+        if (e.pointerType === 'touch') {
+          this.activeTouches.set(e.pointerId, sp);
+          if (this.activeTouches.size === 2) {
+            const pts = [...this.activeTouches.values()];
+            this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            st.isDragging = false;
+            return;
+          }
+        }
+
+        // Middle-click, Shift+Left, or Pan Tool mode pans immediately anywhere
+        if (e.button === 1 || (e.button === 0 && (e.shiftKey || this.panMode))) {
+          this.isPanning = true;
+          this.panPointerId = e.pointerId;
+          this.lastPanScreen = sp;
+          this.refreshCursor();
+          try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
+          return;
+        }
 
         if (e.button === 2) {
           st.undoVertex();
@@ -1778,15 +1984,50 @@
           this.draggedLastPegKey = `${st.hoverPeg.x},${st.hoverPeg.y}`;
           st.handlePegClick({ x: st.hoverPeg.x, y: st.hoverPeg.y });
           try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
+          return;
         }
+
+        // Dragging on open space outside pegs/poles pans the camera smoothly!
+        this.isPanning = true;
+        this.panPointerId = e.pointerId;
+        this.lastPanScreen = sp;
+        this.refreshCursor();
+        try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
       });
 
       this.canvas.addEventListener('pointermove', e => {
         const st = this.state;
+        const sp = this.screenPos(e.clientX, e.clientY);
+
+        // Two-finger pinch-to-zoom on touch screens
+        if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
+          this.activeTouches.set(e.pointerId, sp);
+          if (this.activeTouches.size === 2) {
+            const pts = [...this.activeTouches.values()];
+            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            const midX = (pts[0].x + pts[1].x) * 0.5;
+            const midY = (pts[0].y + pts[1].y) * 0.5;
+            if (this.lastPinchDist > 8) {
+              this.camera.zoomAt(dist / this.lastPinchDist, midX, midY);
+            }
+            this.lastPinchDist = dist;
+            return;
+          }
+        }
+
+        // Camera drag-to-pan
+        if (this.isPanning && e.pointerId === this.panPointerId) {
+          const dx = sp.x - this.lastPanScreen.x;
+          const dy = sp.y - this.lastPanScreen.y;
+          this.lastPanScreen = sp;
+          this.camera.panByScreenDelta(dx, dy);
+          return;
+        }
+
         const g = this.pointerToGrid(e.clientX, e.clientY);
         this.updateHover(g.x, g.y);
 
-        if (st.isDragging && (st.mode === 'PLAYING' || st.mode === 'FREEPLAY') && !st.closed) {
+        if (st.isDragging && !this.panMode && (st.mode === 'PLAYING' || st.mode === 'FREEPLAY') && !st.closed) {
           if (st.hoverPeg && st.hoverPeg.dist <= 0.34) {
             const key = `${st.hoverPeg.x},${st.hoverPeg.y}`;
             if (key !== this.draggedLastPegKey) {
@@ -1797,7 +2038,16 @@
         }
       });
 
-      const endDrag = () => {
+      const endDrag = e => {
+        if (e && e.pointerType === 'touch') {
+          this.activeTouches.delete(e.pointerId);
+          if (this.activeTouches.size < 2) this.lastPinchDist = 0;
+        }
+        if (this.isPanning && (!e || e.pointerId === this.panPointerId)) {
+          this.isPanning = false;
+          this.panPointerId = null;
+          this.refreshCursor();
+        }
         this.state.isDragging = false;
         this.draggedLastPegKey = null;
       };
@@ -1832,6 +2082,17 @@
           st.switchPole();
         } else if (key === 'h') {
           st.toggleHint();
+        } else if (key === 'v') {
+          this.setPanMode(!this.panMode);
+        } else if (key === '0' || key === 'home') {
+          e.preventDefault();
+          this.camera.reset();
+        } else if (key === '=' || key === '+') {
+          e.preventDefault();
+          this.camera.zoomAt(1.18, this.camera.viewW * 0.5, this.camera.viewH * 0.5);
+        } else if (key === '-' || key === '_') {
+          e.preventDefault();
+          this.camera.zoomAt(1 / 1.18, this.camera.viewW * 0.5, this.camera.viewH * 0.5);
         } else if (key === 'arrowleft' || key === 'a') {
           e.preventDefault();
           this.nudgeKeyboardPeg(-1, 0);
@@ -1868,19 +2129,17 @@
      9. RENDERING SYSTEM — Procedural Textures + Brass Planimeter Art
      ------------------------------------------------------------------- */
   class RenderingSystem {
-    constructor(canvas, state, fx) {
+    constructor(canvas, state, fx, camera) {
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
       this.state = state;
       this.fx = fx;
+      this.camera = camera;
 
-      // Responsive transform (world 1200x760 letterboxed smoothly inside viewport)
+      // Responsive transform
       this.dpr = 1;
       this.viewW = Config.WORLD_W;
       this.viewH = Config.WORLD_H;
-      this.scale = 1;
-      this.offsetX = 0;
-      this.offsetY = 0;
 
       // Offscreen procedural textures for 60fps rich laboratory craft look
       this.textures = {};
@@ -2598,19 +2857,11 @@
       this.viewH = Math.max(1, rect.height);
       this.canvas.width = Math.floor(this.viewW * this.dpr);
       this.canvas.height = Math.floor(this.viewH * this.dpr);
-
-      const scaleX = this.viewW / Config.WORLD_W;
-      const scaleY = this.viewH / Config.WORLD_H;
-      this.scale = Math.min(scaleX, scaleY);
-      this.offsetX = (this.viewW - Config.WORLD_W * this.scale) * 0.5;
-      this.offsetY = (this.viewH - Config.WORLD_H * this.scale) * 0.5;
+      this.camera.setViewport(this.viewW, this.viewH);
     }
 
     screenToWorld(sx, sy) {
-      return {
-        x: (sx - this.offsetX) / this.scale,
-        y: (sy - this.offsetY) / this.scale
-      };
+      return this.camera.screenToWorld(sx, sy);
     }
 
     roundRectPath(ctx, x, y, w, h, r) {
@@ -2641,14 +2892,22 @@
       ctx.fillRect(0, 0, this.viewW, this.viewH);
 
       const shake = this.fx.getShakeOffset();
-      ctx.translate(this.offsetX + shake.x * this.scale, this.offsetY + shake.y * this.scale);
-      ctx.scale(this.scale, this.scale);
-
       const isMenuBg =
         this.state.mode === 'MENU' ||
         this.state.mode === 'LEVEL_SELECT' ||
         this.state.mode === 'INSTRUCTIONS' ||
         this.state.mode === 'SETTINGS';
+
+      if (isMenuBg) {
+        const s = this.camera.baseScale;
+        ctx.translate(
+          (this.viewW - Config.WORLD_W * s) * 0.5 + shake.x * s,
+          (this.viewH - Config.WORLD_H * s) * 0.5 + shake.y * s
+        );
+        ctx.scale(s, s);
+      } else {
+        this.camera.applyTransform(ctx, shake.x, shake.y);
+      }
 
       if (isMenuBg && ambientDemo) {
         this.renderAmbientDemo(ctx, time, ambientDemo);
@@ -3601,9 +3860,14 @@
       this.ui = this.collectUI();
       this.audio = new AudioEngine();
       this.fx = new FXSystem();
+      this.camera = new Camera2D(Config.WORLD_W, Config.WORLD_H);
       this.state = new GameStateManager(this.audio, this.fx, this.ui);
-      this.renderer = new RenderingSystem(this.ui.canvas, this.state, this.fx);
-      this.input = new InputController(this.ui.canvas, this.state, this.renderer);
+      this.renderer = new RenderingSystem(this.ui.canvas, this.state, this.fx, this.camera);
+      this.input = new InputController(this.ui.canvas, this.state, this.renderer, this.camera);
+      this.state.onResetView = () => {
+        this.camera.reset();
+        this.input.setPanMode(false);
+      };
 
       this.lastTime = performance.now();
       this.elapsed = 0;
@@ -3651,6 +3915,13 @@
         btnFpBars: id('btn-fp-bars'),
         btnFpPole: id('btn-fp-pole'),
         btnFpClear: id('btn-fp-clear'),
+        cameraDock: id('camera-dock'),
+        camCoords: id('cam-coords'),
+        btnCamPan: id('btn-cam-pan'),
+        btnZoomOut: id('btn-zoom-out'),
+        btnZoomReadout: id('btn-zoom-readout'),
+        btnZoomIn: id('btn-zoom-in'),
+        btnCamReset: id('btn-cam-reset'),
         overlayMenu: id('overlay-menu'),
         overlayLevels: id('overlay-levels'),
         overlayInstructions: id('overlay-instructions'),
@@ -3853,6 +4124,13 @@
           : 'Pole placement cancelled.';
       });
       click(u.btnFpClear, () => s.clearLoop());
+
+      // Camera Controls
+      click(u.btnCamPan, () => this.input.setPanMode(!this.input.panMode));
+      click(u.btnZoomOut, () => this.camera.zoomAt(1 / 1.2, this.camera.viewW * 0.5, this.camera.viewH * 0.5));
+      click(u.btnZoomIn, () => this.camera.zoomAt(1.2, this.camera.viewW * 0.5, this.camera.viewH * 0.5));
+      click(u.btnZoomReadout, () => this.camera.reset());
+      click(u.btnCamReset, () => this.camera.reset());
     }
 
     computeAmbientDemo() {
@@ -3886,6 +4164,10 @@
       if (this.state.mode !== 'PAUSED') {
         this.state.update(dt);
         this.fx.update(dt);
+        this.camera.update(dt, !!this.state.save.reducedMotion);
+        if (this.ui.btnZoomReadout) {
+          this.ui.btnZoomReadout.textContent = `${Math.round(this.camera.zoom * 100)}%`;
+        }
         // Feed gentle pointer lateral tilt + shake into the live spirit-level bubble
         const tilt = ((this.state.tracerGrid.x - 6) / 6) * 0.42 + this.fx.getShakeOffset().x * 0.14;
         this.fx.updateSpiritLevel(dt, tilt);
