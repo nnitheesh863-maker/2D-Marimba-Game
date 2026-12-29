@@ -2854,6 +2854,18 @@
       if (s.overlayFailed) s.overlayFailed.classList.toggle('hidden', newMode !== 'FAILED');
       s.overlayComplete.classList.toggle('hidden', newMode !== 'LEVEL_COMPLETE');
 
+      // Sync visual states of HUD pause/resume, help, and settings controls
+      if (s.btnPause) {
+        const paused = newMode === 'PAUSED';
+        s.btnPause.classList.toggle('active', paused);
+        s.btnPause.title = paused ? 'Resume (Esc)' : 'Pause (Esc)';
+        s.btnPause.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+        if (s.iconPause) s.iconPause.classList.toggle('hidden', paused);
+        if (s.iconResume) s.iconResume.classList.toggle('hidden', !paused);
+      }
+      if (s.btnHudHelp) s.btnHudHelp.classList.toggle('active', newMode === 'INSTRUCTIONS');
+      if (s.btnHudSettings) s.btnHudSettings.classList.toggle('active', newMode === 'SETTINGS');
+
       if (inMenuChrome) {
         s.hintBanner.classList.add('hidden');
       }
@@ -3042,6 +3054,8 @@
       this.ui.iconSoundOn.classList.toggle('hidden', this.save.muted);
       this.ui.iconSoundOff.classList.toggle('hidden', !this.save.muted);
       this.ui.btnMute.classList.toggle('active', !this.save.muted);
+      this.ui.btnMute.classList.toggle('is-muted', !!this.save.muted);
+      this.ui.btnMute.title = this.save.muted ? 'Sound Muted — Click to Unmute (M)' : 'Sound Active — Click to Mute (M)';
     }
 
     switchPole(targetIndex = null) {
@@ -3912,9 +3926,10 @@
       if (this.mode === 'PLAYING' && !this.winTimer) {
         this.levelElapsedSec = (this.levelElapsedSec || 0) + dt;
         const timerStr = this.formatDuration(this.levelElapsedSec);
-        if (this.ui.mcTimer && this._lastTimerText !== timerStr) {
+        if (this._lastTimerText !== timerStr) {
           this._lastTimerText = timerStr;
-          this.ui.mcTimer.textContent = timerStr;
+          if (this.ui.mcTimer) this.ui.mcTimer.textContent = timerStr;
+          if (this.ui.hudTimerVal) this.ui.hudTimerVal.textContent = timerStr;
         }
       }
 
@@ -4024,13 +4039,19 @@
         ui.hudAreaVal.textContent = `${m.signedArea >= 0 ? '' : '−'}${PlanimeterEngine.formatArea(m.absArea, unitCode, prec, false)}`;
         ui.hudAreaTarget.textContent = '∞';
         ui.gaugeArea.className = 'gauge';
+        if (ui.hudAccVal) ui.hudAccVal.textContent = 'FREE';
+        if (ui.gaugeAcc) ui.gaugeAcc.className = 'gauge';
         ui.hudLenVal.textContent = PlanimeterEngine.formatLength(m.perimeter, unitCode, prec, false);
         ui.hudLenPar.textContent = '∞';
         ui.gaugeLen.className = 'gauge';
+        if (ui.hudScoreVal) ui.hudScoreVal.textContent = '—';
+        if (ui.hudTimerVal) ui.hudTimerVal.textContent = '0:00';
+        if (ui.hudProgressFill) ui.hudProgressFill.style.width = m.closed ? '100%' : '0%';
         ui.hudChimes.innerHTML = '';
         ui.btnPole.disabled = false;
         ui.btnUndo.disabled = this.vertices.length === 0;
         ui.btnClear.disabled = this.vertices.length === 0;
+        if (ui.btnHudRestart) ui.btnHudRestart.disabled = true;
         this.syncInspector();
         return;
       }
@@ -4041,14 +4062,52 @@
 
       const m = this.getCurrentMetrics();
       const target = lvl.targetArea;
+      const tol = typeof lvl.tolerance === 'number' ? lvl.tolerance : 0.02;
+      const hasArea = this.vertices.length >= 3;
+      const boundaryDone = this.closed && m.absArea > 1e-4;
+      const areaOk = hasArea && Math.abs(m.absArea - target) <= tol;
+      const acc = hasArea ? this.computeAccuracyPct(m.absArea, target) : null;
+
       ui.hudAreaVal.textContent = PlanimeterEngine.formatArea(m.absArea, unitCode, prec, false);
       ui.hudAreaTarget.textContent = PlanimeterEngine.formatArea(target, unitCode, Math.min(1, prec), false);
-      ui.gaugeArea.classList.toggle('match', Math.abs(m.absArea - target) < 0.02);
-      ui.gaugeArea.classList.toggle('over', m.absArea > target + 0.02);
+      ui.gaugeArea.classList.toggle('match', areaOk);
+      ui.gaugeArea.classList.toggle('over', m.absArea > target + tol);
+
+      if (ui.hudAccVal) {
+        ui.hudAccVal.textContent = acc !== null ? `${acc.toFixed(acc === 100 ? 0 : 1)}%` : '—';
+      }
+      if (ui.gaugeAcc) {
+        ui.gaugeAcc.className = 'gauge';
+        if (acc !== null) {
+          ui.gaugeAcc.classList.add(acc >= 98 ? 'acc-good' : acc >= 80 ? 'acc-mid' : 'acc-low');
+        }
+      }
 
       ui.hudLenVal.textContent = PlanimeterEngine.formatLength(m.perimeter, unitCode, prec, false);
       ui.hudLenPar.textContent = PlanimeterEngine.formatLength(lvl.parPerimeter, unitCode, Math.min(1, prec), false);
       ui.gaugeLen.classList.toggle('over', m.perimeter > lvl.parPerimeter + 0.15);
+
+      if (ui.hudScoreVal) {
+        const basePts = (this.totalPhases || 1) > 1 ? 1500 : 1000;
+        const accPts = acc !== null ? Math.round(acc * 5) : 0;
+        const marimbaPts = Math.max(0, Math.min(250, ((this.marimbaSuccessCount || 0) + this.activeBars.size) * 45 - (this.marimbaErrorCount || 0) * 25));
+        const cleanPts = (this.mistakes || 0) === 0 ? 250 : ((this.mistakes || 0) === 1 ? 120 : -Math.min(200, ((this.mistakes || 0) - 1) * 40));
+        const liveScore = hasArea ? Math.max(0, basePts + accPts + marimbaPts + cleanPts) : (this.save.bestScores[lvl.id] || 0);
+        ui.hudScoreVal.textContent = liveScore.toLocaleString();
+      }
+      if (ui.hudTimerVal) {
+        ui.hudTimerVal.textContent = this.formatDuration(this.levelElapsedSec || 0);
+      }
+      if (ui.hudProgressFill) {
+        const barsTotal = Math.max(1, lvl.bars.length);
+        const barsDone = lvl.bars.filter(b => this.activeBars.has(b.id)).length;
+        const prog =
+          (boundaryDone ? 25 : (this.vertices.length > 0 ? 10 : 0)) +
+          (boundaryDone && areaOk ? 25 : 0) +
+          (barsDone / barsTotal) * 35 +
+          (this.chordAuditioned ? 15 : 0);
+        ui.hudProgressFill.style.width = `${Math.round(MathUtil.clamp(prog, 0, 100))}%`;
+      }
 
       ui.hudChimes.innerHTML = lvl.bars.map(b => {
         const lit = this.activeBars.has(b.id) ? 'lit' : '';
@@ -4058,6 +4117,7 @@
 
       ui.btnUndo.disabled = this.vertices.length === 0;
       ui.btnClear.disabled = this.vertices.length === 0;
+      if (ui.btnHudRestart) ui.btnHudRestart.disabled = false;
       ui.btnPole.disabled = !lvl.poles || lvl.poles.length <= 1;
       this.syncInspector();
       this.syncMissionCard();
@@ -6836,11 +6896,19 @@
         hudLevelName: id('hud-level-name'),
         hudAreaVal: id('hud-area-val'),
         hudAreaTarget: id('hud-area-target'),
+        hudAccVal: id('hud-acc-val'),
         hudLenVal: id('hud-len-val'),
         hudLenPar: id('hud-len-par'),
+        hudScoreVal: id('hud-score-val'),
+        hudTimerVal: id('hud-timer-val'),
+        hudProgressFill: id('hud-progress-fill'),
         hudChimes: id('hud-chimes'),
         gaugeArea: id('gauge-area'),
+        gaugeAcc: id('gauge-acc'),
         gaugeLen: id('gauge-len'),
+        btnHudRestart: id('btn-hud-restart'),
+        iconPause: id('icon-pause'),
+        iconResume: id('icon-resume'),
         hintBanner: id('hint-banner'),
         hintText: id('hint-text'),
         footerStatus: id('footer-status'),
@@ -7267,6 +7335,10 @@
       });
       click(u.btnUndo, () => s.undoVertex());
       click(u.btnClear, () => s.clearLoop());
+      click(u.btnHudRestart, () => {
+        if (s.mode === 'FREEPLAY') s.startFreeplay();
+        else s.startLevel(s.levelIndex);
+      });
       click(u.btnPole, () => s.switchPole());
       click(u.btnMute, () => s.toggleMute());
       click(u.btnPause, () => s.togglePause());

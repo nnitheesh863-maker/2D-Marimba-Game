@@ -79,19 +79,37 @@ html, body {
    TOP FROSTED GLASS TELEMETRY HUD
    ========================================================= */
 .hud-bar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 8px 14px 10px;
   min-height: 54px;
-  background: linear-gradient(180deg, rgba(10, 22, 42, 0.90) 0%, rgba(7, 15, 30, 0.84) 100%);
+  background: linear-gradient(180deg, rgba(10, 22, 42, 0.92) 0%, rgba(7, 15, 30, 0.86) 100%);
   backdrop-filter: blur(16px) saturate(140%);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
   border-bottom: 1px solid rgba(228, 185, 92, 0.28);
   box-shadow: 0 8px 28px rgba(0, 4, 14, 0.5);
   z-index: 20;
   flex-shrink: 0;
+}
+
+.hud-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+}
+
+.hud-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #4fd1c5, #f6d88a, #72ffd0);
+  box-shadow: 0 0 10px rgba(114, 255, 208, 0.45);
+  transition: width 0.3s var(--ease-out);
 }
 
 .hud-group {
@@ -143,6 +161,12 @@ html, body {
   color: var(--gold-bright);
   background: linear-gradient(180deg, rgba(201, 150, 61, 0.28), rgba(110, 78, 26, 0.38));
   box-shadow: 0 0 14px rgba(228, 185, 92, 0.28);
+}
+
+.icon-btn.is-muted {
+  border-color: rgba(232, 122, 100, 0.48);
+  color: #f39582;
+  background: linear-gradient(180deg, rgba(78, 24, 24, 0.68), rgba(40, 12, 14, 0.85));
 }
 
 .icon-btn:disabled {
@@ -249,6 +273,29 @@ html, body {
   margin-left: 2px;
   color: var(--ink-muted);
 }
+
+.gauge-score strong {
+  color: var(--gold-bright);
+}
+
+.gauge-timer strong {
+  color: var(--teal);
+}
+
+.gauge.acc-good {
+  border-color: rgba(72, 213, 163, 0.5);
+}
+.gauge.acc-good strong { color: #8fffe0; }
+
+.gauge.acc-mid {
+  border-color: rgba(242, 207, 120, 0.48);
+}
+.gauge.acc-mid strong { color: #ffe59e; }
+
+.gauge.acc-low {
+  border-color: rgba(232, 122, 100, 0.52);
+}
+.gauge.acc-low strong { color: #ffa08e; }
 
 .gauge.match {
   border-color: var(--emerald);
@@ -2888,9 +2935,15 @@ kbd {
 .fill-mint  { background: linear-gradient(90deg, #2ca375, #72ffd0); }
 .fill-amber { background: linear-gradient(90deg, #c97f36, #ffd17a); }
 
-@media (max-width: 900px) {
+@media (max-width: 1180px) {
   .level-name { display: none; }
-  .hud-bar { padding: 6px 8px; gap: 5px; }
+  .hud-bar { flex-wrap: wrap; row-gap: 6px; padding: 7px 10px 9px; }
+  .hud-center { order: 3; flex: 1 1 100%; justify-content: center; flex-wrap: wrap; gap: 6px; }
+  .gauge { padding: 4px 9px; gap: 5px; }
+}
+
+@media (max-width: 900px) {
+  .hud-bar { padding: 6px 8px 8px; gap: 5px; }
   .gauge { padding: 4px 8px; gap: 5px; }
   .gauge-value { font-size: 12px; }
   .gauge-value strong { font-size: 13px; }
