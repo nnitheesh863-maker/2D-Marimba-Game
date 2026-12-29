@@ -34,6 +34,11 @@
     MAX_DT: 0.05,
     SAVE_KEY: 'marimba_planimeter_save_v1',
     ROMAN: ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'],
+    DIFFICULTY: Object.freeze({
+      relaxed:  { label: 'Relaxed',  tolMult: 1.5,  timeMult: 1.35, attDelta: 2,  scoreMult: 0.90 },
+      standard: { label: 'Standard', tolMult: 1.0,  timeMult: 1.00, attDelta: 0,  scoreMult: 1.00 },
+      virtuoso: { label: 'Virtuoso', tolMult: 0.5,  timeMult: 0.78, attDelta: -1, scoreMult: 1.25 }
+    }),
     ACHIEVEMENTS: Object.freeze([
       { id: 'first_resonance',   icon: '♪',  title: 'First Resonance',     desc: 'Complete Folio I and begin your catalog.' },
       { id: 'gauntlet_victor',   icon: '⚔',  title: 'Gauntlet Victor',     desc: 'Conquer all 3 phases of Folio II.' },
@@ -1730,7 +1735,7 @@
         {
           label: 'MOVING TARGET',
           title: 'Phase 2 · Moving Target Sweep',
-          tolerance: 0.1,
+          tolerance: 0.15,
           missionText: 'Phase 2/3: Enclose G4 AND capture the oscillating C5 target inside Area 12!',
           targetArea: 12,
           parPerimeter: 14,
@@ -1861,6 +1866,7 @@
       title: 'Inner Dead Zone',
       shapeType: 'ANNULUS BAND',
       tolerance: 0.02,
+      maxAttempts: 6,
       missionText: 'Escape the inner dead zone by choosing the optimal central pole.',
       targetArea: 12,
       parPerimeter: 16,
@@ -1884,6 +1890,7 @@
       title: 'Dual Counterpoint',
       shapeType: 'STEPPED L',
       tolerance: 0.02,
+      maxAttempts: 6,
       missionText: 'Weave between two dampeners to harmonize a 4-bar chord with exact area.',
       targetArea: 14,
       parPerimeter: 22,
@@ -1911,6 +1918,7 @@
       title: 'Figure-Eight Deduction',
       shapeType: 'FIGURE-8',
       tolerance: 0.02,
+      maxAttempts: 6,
       missionText: 'Cross your trace into a bowtie so negative winding subtracts to Area 8.',
       targetArea: 8,
       parPerimeter: 30,
@@ -1931,6 +1939,7 @@
         title: "Luthier's Concerto",
         shapeType: 'GRAND CROSS',
         tolerance: 0.02,
+        maxAttempts: 6,
         missionText: 'Select socket B and trace a symmetric cross framing both dampeners.',
         targetArea: 16,
         parPerimeter: 20,
@@ -2269,6 +2278,7 @@
         showShoelace: true,
         showGuides: true,
         gridStyle: 'standard',
+        difficulty: 'standard',
         reducedMotion: false
       };
       try {
@@ -2315,6 +2325,7 @@
             showShoelace: parsed.showShoelace !== false,
             showGuides: parsed.showGuides !== false,
             gridStyle: ['subtle', 'standard', 'blueprint'].includes(parsed.gridStyle) ? parsed.gridStyle : 'standard',
+            difficulty: Config.DIFFICULTY[parsed.difficulty] ? parsed.difficulty : 'standard',
             reducedMotion: !!parsed.reducedMotion
           };
         }
@@ -2518,6 +2529,11 @@
       if (u.segPrecision) {
         u.segPrecision.querySelectorAll('.seg-btn').forEach(btn => {
           btn.classList.toggle('active', Number(btn.dataset.prec) === this.save.precision);
+        });
+      }
+      if (u.segDifficulty) {
+        u.segDifficulty.querySelectorAll('.seg-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.diff === (this.save.difficulty || 'standard'));
         });
       }
       if (u.toggleShoelaceVis) {
@@ -3011,7 +3027,9 @@
       this.persistSave();
       this.phaseIndex = 0;
       this.totalPhases = Array.isArray(this.baseLevel.phases) ? this.baseLevel.phases.length : 1;
-      this.maxAttempts = typeof this.baseLevel.maxAttempts === 'number' ? this.baseLevel.maxAttempts : 0;
+      const baseMaxAtt = typeof this.baseLevel.maxAttempts === 'number' ? this.baseLevel.maxAttempts : 0;
+      const diffSpec = this.getDifficultySpec();
+      this.maxAttempts = baseMaxAtt > 0 ? Math.max(3, baseMaxAtt + diffSpec.attDelta) : 0;
       this.attemptsLeft = this.maxAttempts;
       this._lastAttKey = '';
       this.lastFailReason = '';
@@ -3314,12 +3332,25 @@
       return Math.round(phases > 1 ? 90 : 28 + perim * 1.4);
     }
 
+    getDifficultySpec() {
+      const key = (this.save && Config.DIFFICULTY[this.save.difficulty]) ? this.save.difficulty : 'standard';
+      return Config.DIFFICULTY[key];
+    }
+
+    getEffectiveTolerance(lvl = this.level) {
+      const base = (lvl && typeof lvl.tolerance === 'number') ? lvl.tolerance : 0.02;
+      const scaled = base * this.getDifficultySpec().tolMult;
+      return Math.max(0.02, Math.round(scaled * 100) / 100);
+    }
+
     getLevelTimeLimit() {
       if (this.mode !== 'PLAYING' || !this.baseLevel || this.baseLevel.id === 1) return 0;
-      if (typeof this.baseLevel.timeLimitSec === 'number') return this.baseLevel.timeLimitSec;
-      const phases = this.totalPhases || 1;
-      const perim = (this.level && this.level.parPerimeter) ? this.level.parPerimeter : 14;
-      return phases > 1 ? 240 : Math.round(110 + perim * 2.5);
+      const diffSpec = this.getDifficultySpec();
+      if (this.save && this.save.difficulty === 'relaxed' && (this.totalPhases || 1) === 1) return 0;
+      const baseLimit = (typeof this.baseLevel.timeLimitSec === 'number')
+        ? this.baseLevel.timeLimitSec
+        : ((this.totalPhases || 1) > 1 ? 240 : Math.round(110 + ((this.level && this.level.parPerimeter) ? this.level.parPerimeter : 14) * 2.5));
+      return Math.round(baseLimit * diffSpec.timeMult);
     }
 
     triggerGameOver(kind, title, note) {
@@ -3402,7 +3433,7 @@
       const ui = this.ui;
       if (this.mode !== 'PLAYING' || !ui.missionCard) return;
       const lvl = this.level;
-      const tol = typeof lvl.tolerance === 'number' ? lvl.tolerance : 0.02;
+      const tol = this.getEffectiveTolerance(lvl);
       const unitCode = this.save ? this.save.unit : 'u';
       const prec = this.save ? this.save.precision : 2;
 
@@ -3788,7 +3819,7 @@
       }
 
       const target = this.level.targetArea;
-      const tol = typeof this.level.tolerance === 'number' ? this.level.tolerance : 0.02;
+      const tol = this.getEffectiveTolerance(this.level);
       const areaMatch = Math.abs(absA - target) <= tol;
       const requiredBars = this.level.bars;
       const allBarsLit = requiredBars.every(b => this.activeBars.has(b.id));
@@ -3804,6 +3835,10 @@
           this.fx.spawnLabel(center.x, center.y, `PHASE ${finishedPhase} CLEAR!`, '#a8ffe0', 1.3);
 
           this.phaseIndex++;
+          if (this.maxAttempts > 0 && this.attemptsLeft < this.maxAttempts) {
+            this.attemptsLeft = Math.min(this.maxAttempts, this.attemptsLeft + 1);
+            this._lastAttKey = '';
+          }
           this.level = this.instantiatePhase(this.baseLevel, this.phaseIndex);
           this.poleIndex = this.level.defaultPole || 0;
           const np = this.level.poles[this.poleIndex];
@@ -3852,7 +3887,8 @@
         const attPts = this.maxAttempts > 0 ? this.attemptsLeft * 100 : 0;
         const mCount = this.mistakes || 0;
         const cleanPts = mCount === 0 ? 250 : (mCount === 1 ? 120 : -Math.min(200, (mCount - 1) * 40));
-        const totalScore = Math.max(basePts, basePts + accPts + parPts + marimbaPts + timePts + cleanPts + attPts);
+        const diffMult = this.getDifficultySpec().scoreMult;
+        const totalScore = Math.max(basePts, Math.round((basePts + accPts + parPts + marimbaPts + timePts + cleanPts + attPts) * diffMult));
         const perf = this.computePerformanceGrade(accuracyPct, marimbaRatio, timeRatio, mCount, parPts > 0);
 
         const lvlId = this.level.id;
@@ -4251,7 +4287,7 @@
 
       const m = this.getCurrentMetrics();
       const target = lvl.targetArea;
-      const tol = typeof lvl.tolerance === 'number' ? lvl.tolerance : 0.02;
+      const tol = this.getEffectiveTolerance(lvl);
       const hasArea = this.vertices.length >= 3;
       const boundaryDone = this.closed && m.absArea > 1e-4;
       const areaOk = hasArea && Math.abs(m.absArea - target) <= tol;
@@ -7384,6 +7420,7 @@
         segGrid: id('seg-grid'),
         segUnit: id('seg-unit'),
         segPrecision: id('seg-precision'),
+        segDifficulty: id('seg-difficulty'),
         toggleMotion: id('toggle-motion'),
         btnHudInspector: id('btn-hud-inspector'),
         inspectorDrawer: id('inspector-drawer'),
@@ -7516,6 +7553,18 @@
       if (u.segPrecision) {
         u.segPrecision.querySelectorAll('.seg-btn').forEach(btn => {
           btn.addEventListener('click', () => setPrecision(Number(btn.dataset.prec)));
+        });
+      }
+      if (u.segDifficulty) {
+        u.segDifficulty.querySelectorAll('.seg-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const d = btn.dataset.diff;
+            if (!Config.DIFFICULTY[d]) return;
+            s.save.difficulty = d;
+            s.persistSave();
+            s.syncSettingsUI();
+            if (s.mode === 'PLAYING') s.syncHUD();
+          });
         });
       }
       click(u.btnInspUnit, () => {
