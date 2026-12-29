@@ -43,6 +43,11 @@
 
 *, *::before, *::after {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, input, select {
+  touch-action: manipulation;
 }
 
 html, body {
@@ -71,6 +76,8 @@ html, body {
   width: 100vw;
   height: 100vh;
   height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
   overflow: hidden;
   position: relative;
 }
@@ -3087,16 +3094,87 @@ kbd {
   .footer-status { display: none; }
 }
 
+/* Mobile Touch Quick-Action Bar */
+.mobile-action-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(10, 22, 42, 0.94), rgba(5, 13, 27, 0.94));
+  border: 1px solid rgba(228, 185, 92, 0.34);
+  box-shadow: 0 10px 26px rgba(0, 4, 14, 0.6);
+  backdrop-filter: blur(12px);
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+}
+
+.mob-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(228, 185, 92, 0.28);
+  background: rgba(16, 33, 60, 0.85);
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mob-btn.active {
+  border-color: var(--teal);
+  color: var(--teal);
+  background: rgba(16, 56, 68, 0.85);
+}
+
+.mob-btn-gold {
+  border-color: rgba(242, 207, 120, 0.55);
+  background: linear-gradient(160deg, rgba(168, 122, 40, 0.42), rgba(92, 64, 18, 0.55));
+  color: #ffe8a3;
+}
+
+.mob-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .mobile-action-bar:not(.hidden) { display: flex; }
+  .camera-dock { bottom: 60px; right: 8px; padding: 4px 6px; }
+  .marimba-drawer { bottom: 60px; width: calc(100vw - 12px); }
+}
+
 @media (max-width: 680px) {
   .manual-grid { grid-template-columns: 1fr; }
-  .menu-card { padding: 26px 20px 20px; }
+  .menu-card { padding: 22px 16px 18px; }
   .menu-grid-btns { grid-template-columns: 1fr; }
   .chimes-row { display: none; }
-  .panel-wide { padding: 20px 18px; }
+  .panel-wide { padding: 18px 14px; }
+  .panel-compact { padding: 20px 16px 16px; }
   .cs-stats { grid-template-columns: repeat(2, 1fr); }
   .ach-toast { right: 12px; left: 12px; max-width: none; }
+  .inspector-drawer { width: calc(100vw - 16px); right: 8px; top: 8px; }
+  .mission-card { width: min(215px, calc(100vw - 14px)); top: 6px; left: 6px; }
   .setting-row { flex-direction: column; align-items: flex-start; }
-  .legend-items { gap: 8px; }
+  .legend-items { gap: 8px; font-size: 10.5px; }
+}
+
+@media (max-width: 480px) {
+  #gauge-len { display: none; }
+  .cam-coords { display: none; }
+  .hud-bar { padding: 5px 6px 7px; gap: 4px; }
+  .icon-btn { width: 29px; height: 29px; border-radius: 8px; }
+  .brand-pill { height: 29px; padding: 0 9px; font-size: 11px; }
+  .gauge { padding: 3px 7px; }
+  .gauge-label { font-size: 8.5px; }
+  .gauge-value strong { font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

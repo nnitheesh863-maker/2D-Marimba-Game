@@ -1295,14 +1295,14 @@
       else this.targetNotes.add(note);
     }
 
-    /** Independent hit-test: raised accidental keys checked FIRST */
-    hitTest(x, y, compact = false) {
+    /** Independent hit-test: raised accidental keys checked FIRST (with optional touch pad) */
+    hitTest(x, y, compact = false, pad = 0) {
       const map = compact ? this.miniKeyRects : this.studioKeyRects;
       for (const isSharp of [true, false]) {
         for (const k of this.keys) {
           if (k.isSharp !== isSharp) continue;
           const r = map.get(k.note);
-          if (r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+          if (r && x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
             return { key: k, rect: r, hitRatio: MathUtil.clamp((y - r.y) / r.h, 0.08, 0.92) };
           }
         }
@@ -2915,6 +2915,7 @@
       s.hudTop.classList.toggle('hidden', !showBoardHud);
       s.hudBottom.classList.toggle('hidden', !showBoardHud);
       if (s.cameraDock) s.cameraDock.classList.toggle('hidden', newMode !== 'PLAYING' && newMode !== 'FREEPLAY');
+      if (s.mobileActionBar) s.mobileActionBar.classList.toggle('hidden', newMode !== 'PLAYING' && newMode !== 'FREEPLAY');
       if (s.marimbaStudioBar) s.marimbaStudioBar.classList.toggle('hidden', newMode !== 'MARIMBA');
       if (s.marimbaDrawer && newMode !== 'PLAYING' && newMode !== 'FREEPLAY') {
         s.marimbaDrawer.classList.add('hidden');
@@ -4309,6 +4310,10 @@
       ui.btnClear.disabled = this.vertices.length === 0;
       if (ui.btnHudRestart) ui.btnHudRestart.disabled = false;
       ui.btnPole.disabled = !lvl.poles || lvl.poles.length <= 1;
+      if (ui.btnMobConfirm) ui.btnMobConfirm.disabled = (!this.closed && this.vertices.length < 3);
+      if (ui.btnMobUndo) ui.btnMobUndo.disabled = this.vertices.length === 0;
+      if (ui.btnMobClear) ui.btnMobClear.disabled = this.vertices.length === 0;
+      if (ui.btnMobPole) ui.btnMobPole.disabled = !lvl.poles || lvl.poles.length <= 1;
       this.syncInspector();
       this.syncMissionCard();
       this.syncTutorial();
@@ -4481,6 +4486,7 @@
       this.activeTouches = new Map();
       this.lastPinchDist = 0;
       this.activePointerId = null;
+      this.isTouchPointer = false;
       this.draggingVertexIdx = -1;
       this.vertexMovedDuringDrag = false;
       this.actionCooldowns = new Map();
@@ -4501,6 +4507,9 @@
       this.panMode = !!enabled;
       if (this.state.ui.btnCamPan) {
         this.state.ui.btnCamPan.classList.toggle('active', this.panMode);
+      }
+      if (this.state.ui.btnMobPan) {
+        this.state.ui.btnMobPan.classList.toggle('active', this.panMode);
       }
       this.refreshCursor();
     }
@@ -4549,14 +4558,15 @@
         return;
       }
 
-      st.hoverPole = CollisionSystem.findHitPole(gx, gy, st.getActivePoles(), 0.5);
+      const touch = !!this.isTouchPointer;
+      st.hoverPole = CollisionSystem.findHitPole(gx, gy, st.getActivePoles(), touch ? 0.62 : 0.5);
       st.hoverVertex = (st.hoverPole < 0 && st.vertices.length > 0)
-        ? CollisionSystem.findHitVertex(gx, gy, st.vertices, 0.44)
+        ? CollisionSystem.findHitVertex(gx, gy, st.vertices, touch ? 0.58 : 0.44)
         : -1;
       st.hoverMidpoint = (st.hoverPole < 0 && st.hoverVertex < 0 && st.vertices.length >= 2)
-        ? CollisionSystem.findHitMidpoint(gx, gy, st.vertices, st.closed, 0.34)
+        ? CollisionSystem.findHitMidpoint(gx, gy, st.vertices, st.closed, touch ? 0.46 : 0.34)
         : null;
-      st.hoverPeg = st.hoverPole >= 0 ? null : CollisionSystem.findNearestPeg(gx, gy, 0.48);
+      st.hoverPeg = st.hoverPole >= 0 ? null : CollisionSystem.findNearestPeg(gx, gy, touch ? 0.56 : 0.48);
 
       if (this.draggingVertexIdx >= 0 && st.hoverPeg) {
         st.hoverStatus = st.validateVertexMove(this.draggingVertexIdx, st.hoverPeg);
@@ -4585,6 +4595,7 @@
         const st = this.state;
         if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
         e.preventDefault();
+        this.isTouchPointer = (e.pointerType === 'touch');
         const sp = this.screenPos(e.clientX, e.clientY);
         const factor = Math.exp(-e.deltaY * 0.0014);
         this.camera.zoomAt(factor, sp.x, sp.y);
@@ -4606,7 +4617,8 @@
         // Full-size interactive 20-key Marimba Studio click / target mark
         if (st.mode === 'MARIMBA' && st.marimba) {
           st.audio.unlock();
-          const sp = this.screenPos(e.clientX, e.clientY);
+          this.isTouchPointer = (e.pointerType === 'touch');
+        const sp = this.screenPos(e.clientX, e.clientY);
           const s = this.camera.baseScale;
           const wx = (sp.x - (this.camera.viewW - Config.WORLD_W * s) * 0.5) / s;
           const wy = (sp.y - (this.camera.viewH - Config.WORLD_H * s) * 0.5) / s;
@@ -4634,6 +4646,7 @@
           return;
         }
 
+        this.isTouchPointer = (e.pointerType === 'touch');
         const sp = this.screenPos(e.clientX, e.clientY);
         if (e.pointerType === 'touch') {
           this.activeTouches.set(e.pointerId, sp);
@@ -4744,6 +4757,7 @@
 
       this.canvas.addEventListener('pointermove', e => {
         const st = this.state;
+        this.isTouchPointer = (e.pointerType === 'touch');
         const sp = this.screenPos(e.clientX, e.clientY);
 
         // Hover & glissando sweep across full-size Marimba Studio
@@ -4804,7 +4818,8 @@
         }
 
         if (st.isDragging && !this.panMode && (st.mode === 'PLAYING' || st.mode === 'FREEPLAY') && !st.closed) {
-          if (st.hoverPeg && st.hoverPeg.dist <= 0.34) {
+          const dragSnap = this.isTouchPointer ? 0.42 : 0.34;
+          if (st.hoverPeg && st.hoverPeg.dist <= dragSnap) {
             const key = `${st.hoverPeg.x},${st.hoverPeg.y}`;
             if (key !== this.draggedLastPegKey) {
               this.draggedLastPegKey = key;
@@ -7214,6 +7229,13 @@
         btnZoomReadout: id('btn-zoom-readout'),
         btnZoomIn: id('btn-zoom-in'),
         btnCamReset: id('btn-cam-reset'),
+        mobileActionBar: id('mobile-action-bar'),
+        btnMobConfirm: id('btn-mob-confirm'),
+        btnMobUndo: id('btn-mob-undo'),
+        btnMobPole: id('btn-mob-pole'),
+        btnMobKeys: id('btn-mob-keys'),
+        btnMobPan: id('btn-mob-pan'),
+        btnMobClear: id('btn-mob-clear'),
         overlayMenu: id('overlay-menu'),
         overlayLevels: id('overlay-levels'),
         overlayInstructions: id('overlay-instructions'),
@@ -7698,6 +7720,17 @@
       click(u.btnFvLevels, () => s.openOverlay('LEVEL_SELECT'));
       click(u.btnFvMenu, () => s.setMode('MENU'));
 
+      // Mobile Touch Quick-Action Bar
+      click(u.btnMobConfirm, () => {
+        if (s.closed) s.onLoopClosed();
+        else if (s.vertices.length >= 3) s.handlePegClick({ x: s.vertices[0].x, y: s.vertices[0].y });
+      });
+      click(u.btnMobUndo, () => s.undoVertex());
+      click(u.btnMobPole, () => s.switchPole());
+      click(u.btnMobKeys, () => s.toggleMarimbaDrawer());
+      click(u.btnMobPan, () => this.input.setPanMode(!this.input.panMode));
+      click(u.btnMobClear, () => s.clearLoop());
+
       // Freeplay Controls
       u.sliderL1.addEventListener('input', () => {
         s.L1 = parseFloat(u.sliderL1.value);
@@ -7746,7 +7779,8 @@
       c.addEventListener('pointerdown', e => {
         this.audio.unlock();
         const pt = toMini(e);
-        const hit = this.marimba.hitTest(pt.x, pt.y, true);
+        const touchPad = e.pointerType === 'touch' ? 5 : 0;
+        const hit = this.marimba.hitTest(pt.x, pt.y, true, touchPad);
         if (hit) {
           this.miniDragging = true;
           this.miniLastNote = hit.key.note;
