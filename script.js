@@ -62,6 +62,16 @@
       F5: '#9d4728', 'F#5': '#58241d',
       G5: '#a7502d'
     }),
+    SCALES: Object.freeze({
+      chromatic: Object.freeze([
+        'C4','C#4','D4','D#4','E4','F4','F#4','G4','G#4','A4','A#4','B4',
+        'C5','C#5','D5','D#5','E5','F5','F#5','G5'
+      ]),
+      major: Object.freeze(['C4','D4','E4','F4','G4','A4','B4','C5','D5','E5','F5','G5']),
+      pentatonic: Object.freeze(['C4','D4','E4','G4','A4','C5','D5','E5','G5']),
+      minor: Object.freeze(['C4','D4','D#4','F4','G4','G#4','A#4','C5','D5','D#5','F5','G5']),
+      blues: Object.freeze(['C4','D#4','F4','F#4','G4','A#4','C5','D#5','F5','F#5','G5'])
+    }),
     PALETTE: Object.freeze({
       navyVoid: '#040811',
       navyDeep: '#081427',
@@ -559,13 +569,23 @@
 
   /* -------------------------------------------------------------------
      4. AUDIO ENGINE — Procedural Web Audio Marimba Synthesizer
+        Fundamental + 3.98x Hollow Bar Overtone + 9.92x Sparkle +
+        Position-Sensitive Mallet Transient + Brass Tube Resonator Bus +
+        Smooth Anti-Click Envelopes + Limiter Compressor (Zero Assets!)
      ------------------------------------------------------------------- */
   class AudioEngine {
     constructor() {
       this.ctx = null;
       this.master = null;
+      this.compressor = null;
+      this.resonatorSend = null;
+      this.resonatorFeedback = null;
+      this.resonatorWet = null;
       this.muted = false;
       this.volume = 0.72;
+      this.noteDuration = 1.2;  // seconds (adjustable 0.4s - 2.4s)
+      this.resonance = 0.48;    // 0.0 - 1.0 (overtone bloom + tube feedback)
+      this.activeScale = 'pentatonic';
       this.lastTickTime = 0;
     }
 
@@ -574,8 +594,39 @@
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
         this.ctx = new AC();
+
+        // Soft mastering limiter keeps dense chords & glissandos crystal-clear
+        this.compressor = this.ctx.createDynamicsCompressor();
+        this.compressor.threshold.value = -14;
+        this.compressor.knee.value = 18;
+        this.compressor.ratio.value = 4.5;
+        this.compressor.attack.value = 0.004;
+        this.compressor.release.value = 0.16;
+
         this.master = this.ctx.createGain();
         this.master.gain.value = this.muted ? 0 : this.volume;
+
+        // Algorithmic warm brass-tube / studio room resonance bus (zero IR files!)
+        this.resonatorSend = this.ctx.createGain();
+        this.resonatorSend.gain.value = 0.25 + this.resonance * 0.45;
+        const delay = this.ctx.createDelay(0.4);
+        delay.delayTime.value = 0.115;
+        const damp = this.ctx.createBiquadFilter();
+        damp.type = 'lowpass';
+        damp.frequency.value = 1650;
+        this.resonatorFeedback = this.ctx.createGain();
+        this.resonatorFeedback.gain.value = 0.14 + this.resonance * 0.34;
+        this.resonatorWet = this.ctx.createGain();
+        this.resonatorWet.gain.value = 0.10 + this.resonance * 0.28;
+
+        this.resonatorSend.connect(delay);
+        delay.connect(damp);
+        damp.connect(this.resonatorFeedback);
+        this.resonatorFeedback.connect(delay);
+        damp.connect(this.resonatorWet);
+        this.resonatorWet.connect(this.compressor);
+
+        this.compressor.connect(this.master);
         this.master.connect(this.ctx.destination);
       }
       if (this.ctx.state === 'suspended') {
@@ -590,6 +641,27 @@
       }
     }
 
+    setDuration(sec) {
+      this.noteDuration = MathUtil.clamp(sec, 0.4, 2.4);
+    }
+
+    setResonance(r) {
+      this.resonance = MathUtil.clamp(r, 0, 1);
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      if (this.resonatorSend) this.resonatorSend.gain.setTargetAtTime(0.25 + this.resonance * 0.45, now, 0.03);
+      if (this.resonatorFeedback) this.resonatorFeedback.gain.setTargetAtTime(0.14 + this.resonance * 0.34, now, 0.03);
+      if (this.resonatorWet) this.resonatorWet.gain.setTargetAtTime(0.10 + this.resonance * 0.28, now, 0.03);
+    }
+
+    setScale(scaleName) {
+      if (Config.SCALES[scaleName]) this.activeScale = scaleName;
+    }
+
+    getScaleNotes(scaleName = this.activeScale) {
+      return Config.SCALES[scaleName] || Config.SCALES.pentatonic;
+    }
+
     setMuted(muted) {
       this.muted = !!muted;
       if (this.master && this.ctx) {
@@ -597,69 +669,106 @@
       }
     }
 
-    /** Rich rosewood marimba bar tone: fundamental + 3.98x overtone + mallet transient */
-    playNote(noteName, volume = 0.55, delay = 0) {
-      if (this.muted) return;
-      this.unlock();
-      if (!this.ctx || !this.master) return;
-
+    /**
+     * Synthesizes a distinct acoustic rosewood marimba voice for any key.
+     * Returns { startTime, duration } so visual bar animations match the sound envelope!
+     */
+    playNote(noteName, volume = 0.55, delay = 0, opts = {}) {
       const freq = Config.NOTES[noteName] || 440;
-      const t = this.ctx.currentTime + delay;
+      // Natural acoustic register weighting: bass bars ring longer than treble bars
+      const pitchNorm = MathUtil.clamp((freq - 261.63) / (783.99 - 261.63), 0, 1);
+      const durBase = opts.duration || this.noteDuration;
+      const effectiveDur = MathUtil.clamp(durBase * (1.22 - pitchNorm * 0.42), 0.28, 3.0);
 
-      // Fundamental warm resonator sine
+      if (this.muted) return { startTime: 0, duration: effectiveDur };
+      this.unlock();
+      if (!this.ctx || !this.compressor) return { startTime: 0, duration: effectiveDur };
+
+      const hitRatio = typeof opts.hitRatio === 'number' ? opts.hitRatio : 0.5;
+      const edgeFactor = Math.abs(hitRatio - 0.5) * 2; // 0 = warm center, 1 = crisp nodal edge
+      const res = this.resonance;
+      const t = this.ctx.currentTime + delay;
+      const attack = 0.005 + (1 - pitchNorm) * 0.004;
+
+      // Per-voice output bus feeding dry + brass tube resonator send
+      const voiceGain = this.ctx.createGain();
+      voiceGain.gain.setValueAtTime(1.0, t);
+      voiceGain.connect(this.compressor);
+      if (this.resonatorSend && res > 0.02) {
+        voiceGain.connect(this.resonatorSend);
+      }
+
+      // 1. Warm fundamental resonator sine body
       const osc1 = this.ctx.createOscillator();
       const gain1 = this.ctx.createGain();
       osc1.type = 'sine';
       osc1.frequency.setValueAtTime(freq, t);
       gain1.gain.setValueAtTime(0.0001, t);
-      gain1.gain.linearRampToValueAtTime(volume * 0.65, t + 0.006);
-      gain1.gain.exponentialRampToValueAtTime(0.0001, t + 1.15);
+      gain1.gain.linearRampToValueAtTime(volume * (0.64 + res * 0.14), t + attack);
+      gain1.gain.exponentialRampToValueAtTime(0.0001, t + effectiveDur);
       osc1.connect(gain1);
-      gain1.connect(this.master);
+      gain1.connect(voiceGain);
       osc1.start(t);
-      osc1.stop(t + 1.2);
+      osc1.stop(t + effectiveDur + 0.04);
 
-      // Authentic rosewood marimba 4th harmonic overtone (3.98x fundamental)
+      // 2. Signature rosewood 4th harmonic overtone (~3.98x fundamental)
       const osc2 = this.ctx.createOscillator();
       const gain2 = this.ctx.createGain();
       osc2.type = 'triangle';
       osc2.frequency.setValueAtTime(freq * 3.98, t);
+      const ov1Dur = Math.max(0.09, effectiveDur * (0.16 + res * 0.12 + edgeFactor * 0.08));
       gain2.gain.setValueAtTime(0.0001, t);
-      gain2.gain.linearRampToValueAtTime(volume * 0.16, t + 0.003);
-      gain2.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+      gain2.gain.linearRampToValueAtTime(volume * (0.12 + edgeFactor * 0.10 + res * 0.07), t + 0.003);
+      gain2.gain.exponentialRampToValueAtTime(0.0001, t + ov1Dur);
       osc2.connect(gain2);
-      gain2.connect(this.master);
+      gain2.connect(voiceGain);
       osc2.start(t);
-      osc2.stop(t + 0.22);
+      osc2.stop(t + ov1Dur + 0.03);
 
-      // Soft felt mallet wood attack click
-      const noiseDur = 0.032;
-      const bufSize = Math.floor(this.ctx.sampleRate * noiseDur);
+      // 3. Subtle 10th harmonic wooden brilliance (adds crisp treble character)
+      const osc3 = this.ctx.createOscillator();
+      const gain3 = this.ctx.createGain();
+      osc3.type = 'sine';
+      osc3.frequency.setValueAtTime(freq * 9.92, t);
+      const ov2Dur = Math.max(0.04, effectiveDur * 0.06);
+      gain3.gain.setValueAtTime(0.0001, t);
+      gain3.gain.linearRampToValueAtTime(volume * (0.025 + pitchNorm * 0.03 + edgeFactor * 0.04), t + 0.002);
+      gain3.gain.exponentialRampToValueAtTime(0.0001, t + ov2Dur);
+      osc3.connect(gain3);
+      gain3.connect(voiceGain);
+      osc3.start(t);
+      osc3.stop(t + ov2Dur + 0.02);
+
+      // 4. Bandpass-filtered felt mallet attack noise burst
+      const noiseDur = 0.028 + (1 - pitchNorm) * 0.012;
+      const bufSize = Math.max(16, Math.floor(this.ctx.sampleRate * noiseDur));
       const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < bufSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.28));
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.25));
       }
       const noise = this.ctx.createBufferSource();
       noise.buffer = buf;
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(Math.min(2600, freq * 3.2), t);
-      filter.Q.setValueAtTime(2.6, t);
+      filter.frequency.setValueAtTime(Math.min(3400, freq * (2.6 + edgeFactor * 1.6)), t);
+      filter.Q.setValueAtTime(2.4 + edgeFactor * 1.2, t);
       const nGain = this.ctx.createGain();
-      nGain.gain.setValueAtTime(volume * 0.22, t);
+      nGain.gain.setValueAtTime(volume * (0.18 + edgeFactor * 0.14), t);
       noise.connect(filter);
       filter.connect(nGain);
-      nGain.connect(this.master);
+      nGain.connect(voiceGain);
       noise.start(t);
+
+      return { startTime: t, duration: effectiveDur };
     }
 
     /** Crisp wooden peg placement knock */
     playPeg(index = 0) {
       if (this.muted) return;
       this.unlock();
-      if (!this.ctx || !this.master) return;
-      const scale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25];
+      if (!this.ctx || !this.compressor) return;
+      const scale = this.getScaleNotes().map(n => Config.NOTES[n] || 392);
       const f = scale[index % scale.length];
       const t = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
@@ -671,7 +780,7 @@
       g.gain.linearRampToValueAtTime(0.14, t + 0.004);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
       osc.connect(g);
-      g.connect(this.master);
+      g.connect(this.compressor);
       osc.start(t);
       osc.stop(t + 0.1);
     }
@@ -680,7 +789,7 @@
     playWheelTick(positive = true) {
       if (this.muted) return;
       this.unlock();
-      if (!this.ctx || !this.master) return;
+      if (!this.ctx || !this.compressor) return;
       const now = this.ctx.currentTime;
       if (now - this.lastTickTime < 0.065) return;
       this.lastTickTime = now;
@@ -693,7 +802,7 @@
       g.gain.linearRampToValueAtTime(0.045, now + 0.002);
       g.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
       osc.connect(g);
-      g.connect(this.master);
+      g.connect(this.compressor);
       osc.start(now);
       osc.stop(now + 0.035);
     }
@@ -702,7 +811,7 @@
     playMuteThud() {
       if (this.muted) return;
       this.unlock();
-      if (!this.ctx || !this.master) return;
+      if (!this.ctx || !this.compressor) return;
       const t = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
@@ -713,7 +822,7 @@
       g.gain.linearRampToValueAtTime(0.28, t + 0.008);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
       osc.connect(g);
-      g.connect(this.master);
+      g.connect(this.compressor);
       osc.start(t);
       osc.stop(t + 0.18);
     }
@@ -722,7 +831,7 @@
     playPoleClack() {
       if (this.muted) return;
       this.unlock();
-      if (!this.ctx || !this.master) return;
+      if (!this.ctx || !this.compressor) return;
       const t = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
@@ -737,7 +846,7 @@
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
       osc.connect(f);
       f.connect(g);
-      g.connect(this.master);
+      g.connect(this.compressor);
       osc.start(t);
       osc.stop(t + 0.09);
     }
@@ -829,7 +938,7 @@
       return {
         note, freq, wavelengthCm, isSharp, slot, kbd, pitchT,
         press: 0, pressVel: 0, vibAmp: 0, vibPhase: 0,
-        glow: 0, hitAlpha: 0, hitRatio: 0.5
+        glow: 0, hitAlpha: 0, hitRatio: 0.5, envDuration: 1.2
       };
     }
 
@@ -895,7 +1004,7 @@
       return null;
     }
 
-    /** Strike a key physically: sweet-spot velocity, spring dip, vibration, audio & listeners */
+    /** Strike a key physically: sweet-spot velocity, envelope-synced shimmer & audio */
     strikeNote(note, velocity = 0.8, source = 'user', hitRatio = 0.5) {
       const k = this.keysByNote.get(note);
       if (!k) return;
@@ -903,6 +1012,14 @@
       const sweetSpot = 1 - Math.abs(hitRatio - 0.5) * 1.15;
       const effVel = MathUtil.clamp(velocity * (0.68 + sweetSpot * 0.42), 0.22, 1.0);
 
+      let envDur = this.audio.noteDuration || 1.2;
+      if (source === 'user') {
+        this.selectedNote = note;
+        const env = this.audio.playNote(note, 0.58 * effVel, 0, { hitRatio });
+        if (env && env.duration) envDur = env.duration;
+      }
+
+      k.envDuration = envDur;
       k.pressVel += 12 * effVel;
       k.press = Math.min(1.0, k.press + 0.36 * effVel);
       k.vibAmp = Math.min(1.45, Math.max(k.vibAmp, effVel * 1.15));
@@ -910,14 +1027,10 @@
       k.hitAlpha = 1.0;
       k.hitRatio = hitRatio;
 
-      if (source === 'user') {
-        this.selectedNote = note;
-        this.audio.playNote(note, 0.58 * effVel);
-      }
       this.fx.waveEnergy = Math.min(1.8, this.fx.waveEnergy + 0.55 * effVel);
 
       for (const cb of this.listeners) {
-        cb({ note, freq: k.freq, velocity: effVel, source, key: k });
+        cb({ note, freq: k.freq, velocity: effVel, duration: envDur, source, key: k });
       }
     }
 
@@ -936,9 +1049,9 @@
       this.playSequence(list, 80);
     }
 
-    playScaleRun() {
-      const scale = this.keys.filter(k => !k.isSharp).map(k => k.note);
-      this.playSequence(scale, 90);
+    playScaleRun(scaleName = null) {
+      const scale = this.audio.getScaleNotes(scaleName || this.audio.activeScale);
+      this.playSequence([...scale], 92);
     }
 
     cancelSequences() {
@@ -955,9 +1068,11 @@
         }
         const vibFreq = 36 + k.pitchT * 26;
         k.vibPhase += dt * vibFreq;
-        k.vibAmp *= Math.pow(0.09, dt);
+        // Synchronize visual vibration & glow decay to the synthesized note envelope duration!
+        const decayBase = Math.exp(-3.6 / Math.max(0.28, k.envDuration || 1.2));
+        k.vibAmp *= Math.pow(decayBase, dt);
         if (k.vibAmp < 0.005) k.vibAmp = 0;
-        k.glow *= Math.pow(0.14, dt);
+        k.glow *= Math.pow(Math.sqrt(decayBase), dt);
         if (k.glow < 0.005) k.glow = 0;
         k.hitAlpha = Math.max(0, k.hitAlpha - dt * 2.4);
       }
@@ -1564,6 +1679,9 @@
       this.onSettingsChanged = null;
       this.onResetView = null;
       this.audio.setVolume(this.save.volume);
+      this.audio.setDuration(this.save.noteDuration);
+      this.audio.setResonance(this.save.resonance);
+      this.audio.setScale(this.save.scale);
       this.audio.setMuted(!!this.save.muted);
       this.fx.reducedMotion = !!this.save.reducedMotion;
       this.syncMuteUI();
@@ -1577,6 +1695,9 @@
         stars: {},
         muted: false,
         volume: 0.72,
+        noteDuration: 1.2,
+        resonance: 0.48,
+        scale: 'pentatonic',
         showGuides: true,
         gridStyle: 'standard',
         reducedMotion: false
@@ -1589,6 +1710,9 @@
             stars: parsed.stars || {},
             muted: !!parsed.muted,
             volume: typeof parsed.volume === 'number' ? MathUtil.clamp(parsed.volume, 0, 1) : 0.72,
+            noteDuration: typeof parsed.noteDuration === 'number' ? MathUtil.clamp(parsed.noteDuration, 0.4, 2.4) : 1.2,
+            resonance: typeof parsed.resonance === 'number' ? MathUtil.clamp(parsed.resonance, 0, 1) : 0.48,
+            scale: Config.SCALES[parsed.scale] ? parsed.scale : 'pentatonic',
             showGuides: parsed.showGuides !== false,
             gridStyle: ['subtle', 'standard', 'blueprint'].includes(parsed.gridStyle) ? parsed.gridStyle : 'standard',
             reducedMotion: !!parsed.reducedMotion
@@ -1632,6 +1756,17 @@
         u.sliderVolume.value = String(pct);
         if (u.labelVolume) u.labelVolume.textContent = `${pct}%`;
       }
+      if (u.sliderDuration) {
+        u.sliderDuration.value = String(this.save.noteDuration);
+        if (u.labelDuration) u.labelDuration.textContent = `${this.save.noteDuration.toFixed(2)} s`;
+      }
+      if (u.sliderResonance) {
+        const rp = Math.round(this.save.resonance * 100);
+        u.sliderResonance.value = String(rp);
+        if (u.labelResonance) u.labelResonance.textContent = `${rp}%`;
+      }
+      if (u.selectScale) u.selectScale.value = this.save.scale;
+      if (u.selectMsScale) u.selectMsScale.value = this.save.scale;
       if (u.toggleGuides) {
         u.toggleGuides.classList.toggle('is-on', !!this.save.showGuides);
         u.toggleGuides.setAttribute('aria-checked', String(!!this.save.showGuides));
@@ -4511,6 +4646,12 @@
         toggleAudio: id('toggle-audio'),
         sliderVolume: id('slider-volume'),
         labelVolume: id('label-volume'),
+        sliderDuration: id('slider-duration'),
+        labelDuration: id('label-duration'),
+        sliderResonance: id('slider-resonance'),
+        labelResonance: id('label-resonance'),
+        selectScale: id('select-scale'),
+        selectMsScale: id('select-ms-scale'),
         btnTestChime: id('btn-test-chime'),
         toggleGuides: id('toggle-guides'),
         segGrid: id('seg-grid'),
@@ -4565,9 +4706,44 @@
         u.btnMsTarget.classList.toggle('active', this.marimba.targetMode);
       });
       click(u.btnMsChord, () => this.marimba.playChord());
-      click(u.btnMsScale, () => this.marimba.playScaleRun());
+      click(u.btnMsScale, () => this.marimba.playScaleRun(s.save.scale));
       click(u.btnMsClear, () => this.marimba.clearTargets());
       click(u.btnMsPlay, () => s.startLevel(s.getNextPlayableIndex()));
+
+      // Scale selectors (synced between Marimba Studio & Settings!)
+      const onScaleChange = val => {
+        if (!Config.SCALES[val]) return;
+        s.save.scale = val;
+        this.audio.setScale(val);
+        s.persistSave();
+        s.syncSettingsUI();
+      };
+      if (u.selectMsScale) {
+        u.selectMsScale.addEventListener('change', () => onScaleChange(u.selectMsScale.value));
+      }
+      if (u.selectScale) {
+        u.selectScale.addEventListener('change', () => onScaleChange(u.selectScale.value));
+      }
+
+      // Note Duration & Tube Resonance sliders
+      if (u.sliderDuration) {
+        u.sliderDuration.addEventListener('input', () => {
+          const d = MathUtil.clamp(parseFloat(u.sliderDuration.value), 0.4, 2.4);
+          s.save.noteDuration = d;
+          this.audio.setDuration(d);
+          s.persistSave();
+          if (u.labelDuration) u.labelDuration.textContent = `${d.toFixed(2)} s`;
+        });
+      }
+      if (u.sliderResonance) {
+        u.sliderResonance.addEventListener('input', () => {
+          const r = MathUtil.clamp(parseInt(u.sliderResonance.value, 10) / 100, 0, 1);
+          s.save.resonance = r;
+          this.audio.setResonance(r);
+          s.persistSave();
+          if (u.labelResonance) u.labelResonance.textContent = `${Math.round(r * 100)}%`;
+        });
+      }
       click(u.btnLevelsBack, () => s.closeOverlay());
 
       // Instructions & Settings Overlays

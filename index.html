@@ -95,10 +95,17 @@
           <span id="ms-wave">&lambda; 78.0 cm</span>
         </div>
         <div class="ms-actions">
+          <select id="select-ms-scale" class="lab-select" aria-label="Musical Scale">
+            <option value="chromatic">Chromatic (20)</option>
+            <option value="major">C Major</option>
+            <option value="pentatonic" selected>Pentatonic</option>
+            <option value="minor">C Minor</option>
+            <option value="blues">C Blues</option>
+          </select>
           <button id="btn-ms-target" class="pill-btn" title="Click keys to mark/unmark planimeter targets">Mark Targets</button>
           <button id="btn-ms-chord" class="pill-btn">Play Chord</button>
           <button id="btn-ms-scale" class="pill-btn">Scale Run</button>
-          <button id="btn-ms-clear" class="pill-btn">Clear Targets</button>
+          <button id="btn-ms-clear" class="pill-btn">Clear</button>
           <button id="btn-ms-play" class="lab-btn lab-btn-primary ms-cta">Open Folio</button>
         </div>
       </div>
@@ -377,6 +384,40 @@
                 <input id="slider-volume" class="lab-slider" type="range" min="0" max="100" step="2" value="72" />
                 <button id="btn-test-chime" class="mini-btn">Chime</button>
               </div>
+            </div>
+
+            <div class="setting-row setting-slider-row">
+              <div class="setting-info">
+                <strong>Note Duration</strong>
+                <span id="label-duration">1.20 s</span>
+              </div>
+              <div class="setting-inline">
+                <input id="slider-duration" class="lab-slider" type="range" min="0.4" max="2.4" step="0.05" value="1.2" />
+              </div>
+            </div>
+
+            <div class="setting-row setting-slider-row">
+              <div class="setting-info">
+                <strong>Tube Resonance</strong>
+                <span id="label-resonance">48%</span>
+              </div>
+              <div class="setting-inline">
+                <input id="slider-resonance" class="lab-slider" type="range" min="0" max="100" step="2" value="48" />
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <strong>Musical Scale</strong>
+                <span>Highlights notes &amp; tunes Scale Run</span>
+              </div>
+              <select id="select-scale" class="lab-select" aria-label="Musical Scale">
+                <option value="chromatic">Chromatic (20)</option>
+                <option value="major">C Major</option>
+                <option value="pentatonic" selected>Pentatonic</option>
+                <option value="minor">C Minor</option>
+                <option value="blues">C Blues</option>
+              </select>
             </div>
 
             <div class="setting-row">
