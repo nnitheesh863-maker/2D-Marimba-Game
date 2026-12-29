@@ -437,6 +437,9 @@
      ------------------------------------------------------------------- */
   const CollisionSystem = {
     isPointInReach(pt, pole, L1, L2) {
+      if (pt.x < 0 || pt.x > Config.GRID_COLS || pt.y < 0 || pt.y > Config.GRID_ROWS) {
+        return { ok: false, reason: 'Outside board boundary' };
+      }
       const d = MathUtil.dist(pt.x, pt.y, pole.x, pole.y);
       const rIn = Math.abs(L1 - L2);
       const rOut = L1 + L2;
@@ -550,6 +553,35 @@
         }
       }
       return -1;
+    },
+
+    /** Hit test existing anchor vertices (returns index or -1) */
+    findHitVertex(gx, gy, vertices, radius = 0.44) {
+      if (!vertices || !vertices.length) return -1;
+      let best = -1;
+      let bestD = radius;
+      for (let i = 0; i < vertices.length; i++) {
+        const d = Math.hypot(gx - vertices[i].x, gy - vertices[i].y);
+        if (d <= bestD) { bestD = d; best = i; }
+      }
+      return best;
+    },
+
+    /** Hit test edge midpoint insert handles (returns {edgeIndex, x, y} or null) */
+    findHitMidpoint(gx, gy, vertices, closed = true, radius = 0.34) {
+      if (!vertices || vertices.length < 2) return null;
+      const count = closed ? vertices.length : vertices.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = vertices[i];
+        const b = vertices[(i + 1) % vertices.length];
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 1.35) continue;
+        const mx = (a.x + b.x) * 0.5;
+        const my = (a.y + b.y) * 0.5;
+        if (Math.hypot(gx - mx, gy - my) <= radius) {
+          return { edgeIndex: i, x: mx, y: my };
+        }
+      }
+      return null;
     },
 
     /** Hit test marimba bar (used in Freeplay direct tapping) */
@@ -1920,6 +1952,11 @@
       this.closed = false;
       this.undoCount = 0;
       this.activeBars = new Set();
+      this.selectedVertex = -1;
+      this.hoverVertex = -1;
+      this.hoverMidpoint = null;
+      this.blockedDampener = null;
+      this.blockedFlash = 0;
       this.movingPoleMode = false;
       this.wheelAngle = 0;
       this.displayArea = 0;
@@ -2035,12 +2072,140 @@
       this.cancelPendingWin();
       this.vertices = [];
       this.closed = false;
+      this.selectedVertex = -1;
+      this.hoverVertex = -1;
+      this.hoverMidpoint = null;
+      this.blockedDampener = null;
       this.activeBars.clear();
       this.lastTickUnit = 0;
       this.winTimer = null;
       this.audio.playPoleClack();
       this.ui.footerStatus.textContent = 'Loop cleared. Pick a starting peg.';
       this.syncHUD();
+    }
+
+    flashBlocked(check, gx, gy) {
+      this.audio.playMuteThud();
+      this.fx.shake(5, 0.16);
+      this.blockedDampener = check.dampener || null;
+      this.blockedFlash = 1.0;
+      this.fx.spawnLabel(gx, gy, check.reason, '#ff9885', 0.95);
+      this.ui.footerStatus.textContent = check.reason;
+    }
+
+    validateVertexMove(idx, target) {
+      const n = this.vertices.length;
+      if (idx < 0 || idx >= n) return { ok: false, reason: 'No vertex' };
+      const reach = CollisionSystem.isPointInReach(target, this.polePos, this.L1, this.L2);
+      if (!reach.ok) return reach;
+      const damp = this.getActiveDampeners();
+      const prevIdx = idx > 0 ? idx - 1 : (this.closed ? n - 1 : -1);
+      const nextIdx = idx < n - 1 ? idx + 1 : (this.closed ? 0 : -1);
+      if (prevIdx >= 0 && prevIdx !== idx) {
+        const c1 = CollisionSystem.validateSegment(this.vertices[prevIdx], target, this.polePos, this.L1, this.L2, damp);
+        if (!c1.ok) return c1;
+      }
+      if (nextIdx >= 0 && nextIdx !== idx) {
+        const c2 = CollisionSystem.validateSegment(target, this.vertices[nextIdx], this.polePos, this.L1, this.L2, damp);
+        if (!c2.ok) return c2;
+      }
+      return { ok: true, reason: '' };
+    }
+
+    moveVertex(idx, target, finalize = false) {
+      const n = this.vertices.length;
+      if (idx < 0 || idx >= n) return false;
+      const cur = this.vertices[idx];
+      if (cur.x === target.x && cur.y === target.y) return true;
+      const check = this.validateVertexMove(idx, target);
+      if (!check.ok) {
+        this.flashBlocked(check, target.x, target.y);
+        return false;
+      }
+      this.cancelPendingWin();
+      this.vertices[idx] = { x: target.x, y: target.y };
+      this.selectedVertex = idx;
+      this.recomputeActiveBars(true);
+      this.audio.playPeg(idx);
+      this.fx.spawnRipple(target.x, target.y, '#4fd1c5', 0.55);
+      if (this.closed && finalize) {
+        this.onLoopClosed();
+      } else if (this.closed) {
+        const m = this.getCurrentMetrics();
+        this.ui.footerStatus.textContent = `Editing P${idx + 1} (${target.x}, ${target.y}) · Area ${MathUtil.formatArea(m.absArea)} u²`;
+      }
+      this.syncHUD();
+      return true;
+    }
+
+    insertVertexAtEdge(edgeIndex, gx, gy) {
+      const n = this.vertices.length;
+      if (edgeIndex < 0 || edgeIndex >= n) return -1;
+      const snap = {
+        x: MathUtil.clamp(Math.round(gx), 0, Config.GRID_COLS),
+        y: MathUtil.clamp(Math.round(gy), 0, Config.GRID_ROWS)
+      };
+      const a = this.vertices[edgeIndex];
+      const b = this.vertices[(edgeIndex + 1) % n];
+      const damp = this.getActiveDampeners();
+      const c1 = CollisionSystem.validateSegment(a, snap, this.polePos, this.L1, this.L2, damp);
+      const c2 = CollisionSystem.validateSegment(snap, b, this.polePos, this.L1, this.L2, damp);
+      if (!c1.ok || !c2.ok) {
+        this.flashBlocked(!c1.ok ? c1 : c2, snap.x, snap.y);
+        return -1;
+      }
+      this.cancelPendingWin();
+      const insertIdx = edgeIndex + 1;
+      this.vertices.splice(insertIdx, 0, snap);
+      this.selectedVertex = insertIdx;
+      this.recomputeActiveBars(true);
+      this.audio.playPeg(insertIdx);
+      this.fx.spawnRipple(snap.x, snap.y, '#4fd1c5', 0.72);
+      this.ui.footerStatus.textContent = `Inserted anchor P${insertIdx + 1} at (${snap.x}, ${snap.y}) — drag or press Arrows to shape.`;
+      this.syncHUD();
+      return insertIdx;
+    }
+
+    deleteSelectedVertex() {
+      const idx = this.selectedVertex;
+      const minVerts = this.closed ? 3 : 1;
+      if (idx < 0 || idx >= this.vertices.length) return false;
+      if (this.vertices.length <= minVerts) {
+        this.fx.spawnLabel(this.vertices[idx].x, this.vertices[idx].y, this.closed ? 'Need 3+ anchors' : 'Use R to clear', '#ffe6a3', 0.88);
+        return false;
+      }
+      if (this.vertices.length >= 3) {
+        const n = this.vertices.length;
+        const prev = this.vertices[(idx - 1 + n) % n];
+        const next = this.vertices[(idx + 1) % n];
+        if (this.closed || (idx > 0 && idx < n - 1)) {
+          const check = CollisionSystem.validateSegment(prev, next, this.polePos, this.L1, this.L2, this.getActiveDampeners());
+          if (!check.ok) {
+            this.flashBlocked(check, prev.x, prev.y);
+            return false;
+          }
+        }
+      }
+      this.cancelPendingWin();
+      const removed = this.vertices.splice(idx, 1)[0];
+      this.selectedVertex = this.vertices.length ? Math.min(idx, this.vertices.length - 1) : -1;
+      this.recomputeActiveBars(true);
+      this.audio.playPeg(0);
+      this.fx.spawnRipple(removed.x, removed.y, '#e56d57', 0.65);
+      this.ui.footerStatus.textContent = `Removed anchor (${removed.x}, ${removed.y}).`;
+      this.syncHUD();
+      return true;
+    }
+
+    cycleSelectedVertex(dir = 1) {
+      if (!this.vertices.length) return;
+      const n = this.vertices.length;
+      if (this.selectedVertex < 0) this.selectedVertex = dir > 0 ? 0 : n - 1;
+      else this.selectedVertex = (this.selectedVertex + dir + n) % n;
+      const v = this.vertices[this.selectedVertex];
+      this.cursorGrid.x = v.x;
+      this.cursorGrid.y = v.y;
+      this.ui.footerStatus.textContent = `Selected P${this.selectedVertex + 1} (${v.x}, ${v.y}) · Arrows to move · Del to remove.`;
     }
 
     undoVertex() {
@@ -2156,10 +2321,7 @@
         last, peg, this.polePos, this.L1, this.L2, this.getActiveDampeners()
       );
       if (!check.ok) {
-        this.audio.playMuteThud();
-        this.fx.shake(6, 0.18);
-        this.fx.spawnLabel(peg.x, peg.y, check.reason, '#e87a64', 0.95);
-        this.ui.footerStatus.textContent = check.reason;
+        this.flashBlocked(check, peg.x, peg.y);
         return;
       }
 
@@ -2303,6 +2465,10 @@
 
     /** Smoothly animates tracer tip and spinning measuring wheel */
     update(dt) {
+      if (this.blockedFlash > 0) {
+        this.blockedFlash = Math.max(0, this.blockedFlash - dt * 2.2);
+        if (this.blockedFlash <= 0.01) this.blockedDampener = null;
+      }
       // Smoothly move tracer tip towards snapped hover peg or cursor
       const target = (this.hoverPeg && !this.movingPoleMode) ? this.hoverPeg : this.cursorGrid;
       const k = Math.min(1, dt * 18);
@@ -2422,6 +2588,8 @@
       this.lastPanScreen = { x: 0, y: 0 };
       this.activeTouches = new Map();
       this.lastPinchDist = 0;
+      this.draggingVertexIdx = -1;
+      this.vertexMovedDuringDrag = false;
 
       this.bindEvents();
     }
@@ -2474,9 +2642,17 @@
       }
 
       st.hoverPole = CollisionSystem.findHitPole(gx, gy, st.getActivePoles(), 0.5);
+      st.hoverVertex = (st.hoverPole < 0 && st.vertices.length > 0)
+        ? CollisionSystem.findHitVertex(gx, gy, st.vertices, 0.44)
+        : -1;
+      st.hoverMidpoint = (st.hoverPole < 0 && st.hoverVertex < 0 && st.vertices.length >= 2)
+        ? CollisionSystem.findHitMidpoint(gx, gy, st.vertices, st.closed, 0.34)
+        : null;
       st.hoverPeg = st.hoverPole >= 0 ? null : CollisionSystem.findNearestPeg(gx, gy, 0.48);
 
-      if (st.hoverPeg) {
+      if (this.draggingVertexIdx >= 0 && st.hoverPeg) {
+        st.hoverStatus = st.validateVertexMove(this.draggingVertexIdx, st.hoverPeg);
+      } else if (st.hoverPeg) {
         if (st.vertices.length > 0 && !st.closed) {
           const last = st.vertices[st.vertices.length - 1];
           st.hoverStatus = CollisionSystem.validateSegment(
@@ -2605,8 +2781,31 @@
           }
         }
 
+        // Click / drag midpoint `+` handle to insert a new editable anchor vertex!
+        if (st.hoverMidpoint) {
+          const newIdx = st.insertVertexAtEdge(st.hoverMidpoint.edgeIndex, st.hoverMidpoint.x, st.hoverMidpoint.y);
+          if (newIdx >= 0) {
+            this.draggingVertexIdx = newIdx;
+            this.vertexMovedDuringDrag = false;
+            try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
+          }
+          return;
+        }
+
+        // Click / drag an existing anchor vertex on a closed polygon (or Shift+click on open) to select & edit!
+        if (st.hoverVertex >= 0 && (st.closed || e.shiftKey)) {
+          st.selectedVertex = st.hoverVertex;
+          this.draggingVertexIdx = st.hoverVertex;
+          this.vertexMovedDuringDrag = false;
+          const v = st.vertices[st.hoverVertex];
+          st.ui.footerStatus.textContent = `Selected P${st.hoverVertex + 1} (${v.x}, ${v.y}) · Drag or Arrow keys to move · Del to remove.`;
+          try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
+          return;
+        }
+
         // Click / begin drag on a grid peg
         if (st.hoverPeg) {
+          st.selectedVertex = -1;
           st.isDragging = true;
           this.draggedLastPegKey = `${st.hoverPeg.x},${st.hoverPeg.y}`;
           st.handlePegClick({ x: st.hoverPeg.x, y: st.hoverPeg.y });
@@ -2671,6 +2870,15 @@
         const g = this.pointerToGrid(e.clientX, e.clientY);
         this.updateHover(g.x, g.y);
 
+        // Live anchor vertex dragging (updates shape, area, angles, wheel & chimes in real time!)
+        if (this.draggingVertexIdx >= 0 && (st.mode === 'PLAYING' || st.mode === 'FREEPLAY')) {
+          if (st.hoverPeg) {
+            const moved = st.moveVertex(this.draggingVertexIdx, { x: st.hoverPeg.x, y: st.hoverPeg.y }, false);
+            if (moved) this.vertexMovedDuringDrag = true;
+          }
+          return;
+        }
+
         if (st.isDragging && !this.panMode && (st.mode === 'PLAYING' || st.mode === 'FREEPLAY') && !st.closed) {
           if (st.hoverPeg && st.hoverPeg.dist <= 0.34) {
             const key = `${st.hoverPeg.x},${st.hoverPeg.y}`;
@@ -2691,6 +2899,13 @@
           this.isPanning = false;
           this.panPointerId = null;
           this.refreshCursor();
+        }
+        if (this.draggingVertexIdx >= 0) {
+          if (this.vertexMovedDuringDrag && this.state.closed) {
+            this.state.onLoopClosed();
+          }
+          this.draggingVertexIdx = -1;
+          this.vertexMovedDuringDrag = false;
         }
         this.state.isDragging = false;
         this.draggedLastPegKey = null;
@@ -2733,9 +2948,16 @@
           return;
         }
 
-        if (key === 'z' || key === 'backspace') {
+        if (key === 'tab') {
           e.preventDefault();
-          st.undoVertex();
+          st.cycleSelectedVertex(e.shiftKey ? -1 : 1);
+        } else if (key === 'delete') {
+          e.preventDefault();
+          st.deleteSelectedVertex();
+        } else if (key === 'z' || key === 'backspace') {
+          e.preventDefault();
+          if (st.selectedVertex >= 0 && st.closed) st.deleteSelectedVertex();
+          else st.undoVertex();
         } else if (key === 'r') {
           st.clearLoop();
         } else if (key === 'p') {
@@ -2755,16 +2977,28 @@
           this.camera.zoomAt(1 / 1.18, this.camera.viewW * 0.5, this.camera.viewH * 0.5);
         } else if (key === 'arrowleft' || key === 'a') {
           e.preventDefault();
-          this.nudgeKeyboardPeg(-1, 0);
+          if (st.selectedVertex >= 0) {
+            const v = st.vertices[st.selectedVertex];
+            st.moveVertex(st.selectedVertex, { x: v.x - 1, y: v.y }, true);
+          } else this.nudgeKeyboardPeg(-1, 0);
         } else if (key === 'arrowright' || key === 'd') {
           e.preventDefault();
-          this.nudgeKeyboardPeg(1, 0);
+          if (st.selectedVertex >= 0) {
+            const v = st.vertices[st.selectedVertex];
+            st.moveVertex(st.selectedVertex, { x: v.x + 1, y: v.y }, true);
+          } else this.nudgeKeyboardPeg(1, 0);
         } else if (key === 'arrowup' || key === 'w') {
           e.preventDefault();
-          this.nudgeKeyboardPeg(0, -1);
+          if (st.selectedVertex >= 0) {
+            const v = st.vertices[st.selectedVertex];
+            st.moveVertex(st.selectedVertex, { x: v.x, y: v.y - 1 }, true);
+          } else this.nudgeKeyboardPeg(0, -1);
         } else if (key === 'arrowdown' || key === 's') {
           e.preventDefault();
-          this.nudgeKeyboardPeg(0, 1);
+          if (st.selectedVertex >= 0) {
+            const v = st.vertices[st.selectedVertex];
+            st.moveVertex(st.selectedVertex, { x: v.x, y: v.y + 1 }, true);
+          } else this.nudgeKeyboardPeg(0, 1);
         } else if (key === ' ' || key === 'enter') {
           e.preventDefault();
           const peg = st.hoverPeg || CollisionSystem.findNearestPeg(st.cursorGrid.x, st.cursorGrid.y, 1.0);
@@ -3856,10 +4090,15 @@
         ctx.fill();
         ctx.restore();
 
-        // Stitched crimson felt border
+        // Stitched crimson felt border (flashes brighter when blocking an edge or drag!)
+        const isFlashing = this.state.blockedDampener === d && this.state.blockedFlash > 0.05;
         ctx.save();
-        ctx.strokeStyle = '#c95842';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = isFlashing ? '#ff9d8a' : '#c95842';
+        ctx.lineWidth = isFlashing ? 3.5 : 2;
+        if (isFlashing) {
+          ctx.shadowColor = 'rgba(255, 110, 82, 0.85)';
+          ctx.shadowBlur = 16;
+        }
         this.roundRectPath(ctx, tl.x + 2, tl.y + 2, w - 4, h - 4, 8);
         ctx.stroke();
 
@@ -4097,7 +4336,7 @@
       ctx.restore();
     }
 
-    renderLoopPath(ctx) {
+    renderLoopPath(ctx, time = 0) {
       const st = this.state;
       const pts = st.vertices;
       if (pts.length === 0) return;
@@ -4181,17 +4420,112 @@
         ctx.restore();
       }
 
-      // 4. Numbered start pin highlight
-      const s0 = gridToWorld(pts[0].x, pts[0].y);
-      ctx.save();
-      ctx.fillStyle = '#f6d88a';
-      ctx.strokeStyle = '#5a3a14';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(s0.x, s0.y, 7.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+      // 4. Midpoint `+` insert handles along committed edges
+      const edgeCount = st.closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < edgeCount; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        if (MathUtil.dist(a.x, a.y, b.x, b.y) < 1.35) continue;
+        const mw = gridToWorld((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        const isMidHover = st.hoverMidpoint && st.hoverMidpoint.edgeIndex === i;
+        ctx.save();
+        ctx.fillStyle = isMidHover ? '#4fd1c5' : 'rgba(10, 22, 42, 0.65)';
+        ctx.strokeStyle = isMidHover ? '#eafffb' : 'rgba(228, 185, 92, 0.36)';
+        ctx.lineWidth = isMidHover ? 1.8 : 1;
+        ctx.beginPath();
+        ctx.arc(mw.x, mw.y, isMidHover ? 9 : 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = isMidHover ? '#061220' : 'rgba(242, 207, 120, 0.68)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(mw.x - 3, mw.y); ctx.lineTo(mw.x + 3, mw.y);
+        ctx.moveTo(mw.x, mw.y - 3); ctx.lineTo(mw.x, mw.y + 3);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 5. Numbered anchor point handles & pulsing selected-point indicator
+      for (let i = 0; i < pts.length; i++) {
+        const p = gridToWorld(pts[i].x, pts[i].y);
+        const isStart = i === 0;
+        const isSelected = i === st.selectedVertex;
+        const isHover = i === st.hoverVertex;
+
+        ctx.save();
+        if (isSelected) {
+          const pulse = 1 + Math.sin(time * 5.2) * 0.14;
+          ctx.strokeStyle = '#4fd1c5';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 16 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = isSelected ? '#4fd1c5' : isStart ? '#f6d88a' : '#0b1b33';
+        ctx.strokeStyle = isHover || isSelected ? '#eafffb' : isStart ? '#5a3a14' : '#f2cf78';
+        ctx.lineWidth = isSelected || isHover ? 2.4 : 1.8;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, isSelected || isHover ? 10 : isStart ? 9 : 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = (isSelected || isStart) ? '#071424' : '#fff0c8';
+        ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), p.x, p.y + 0.5);
+
+        if (isSelected) {
+          const tag = `P${i + 1} (${pts[i].x}, ${pts[i].y})`;
+          ctx.font = '700 10px ui-monospace, Consolas, monospace';
+          const tw = ctx.measureText(tag).width + 14;
+          const tx = MathUtil.clamp(p.x - tw * 0.5, 16, Config.WORLD_W - tw - 16);
+          const ty = p.y - 34 < 16 ? p.y + 18 : p.y - 34;
+          ctx.fillStyle = 'rgba(6, 22, 42, 0.94)';
+          ctx.strokeStyle = '#4fd1c5';
+          ctx.lineWidth = 1.2;
+          this.roundRectPath(ctx, tx, ty, tw, 20, 10);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#a8fff2';
+          ctx.fillText(tag, tx + tw * 0.5, ty + 10.5);
+        }
+        ctx.restore();
+      }
+
+      // 6. Completed simple polygon center visual measurement stamp
+      if (st.closed && pts.length >= 3) {
+        const lobes = MathUtil.extractSignedLobes(pts);
+        if (lobes.length === 1) {
+          const m = st.getCurrentMetrics();
+          const c = st.computeCentroid();
+          const cw = gridToWorld(c.x, c.y);
+          const exact = st.mode === 'PLAYING' && Math.abs(m.absArea - st.level.targetArea) < 0.02;
+          const line1 = `${m.signedArea >= 0 ? '' : '−'}${MathUtil.formatArea(m.absArea)} u²`;
+          const line2 = st.mode === 'PLAYING'
+            ? (exact ? `EXACT · P ${MathUtil.formatArea(m.perimeter)}` : `TARGET ${st.level.targetArea} · P ${MathUtil.formatArea(m.perimeter)}`)
+            : `PERIM ${MathUtil.formatArea(m.perimeter)} u`;
+          ctx.save();
+          ctx.fillStyle = exact ? 'rgba(12, 68, 56, 0.92)' : 'rgba(6, 16, 32, 0.88)';
+          ctx.strokeStyle = exact ? '#6ff5c8' : 'rgba(228, 185, 92, 0.65)';
+          ctx.lineWidth = 1.5;
+          const bw = 112;
+          const bh = 38;
+          this.roundRectPath(ctx, cw.x - bw * 0.5, cw.y - bh * 0.5, bw, bh, 11);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = exact ? '#c2ffea' : '#ffe6a3';
+          ctx.font = '700 13.5px ui-monospace, Consolas, monospace';
+          ctx.fillText(line1, cw.x, cw.y - 6.5);
+          ctx.fillStyle = 'rgba(205, 224, 240, 0.84)';
+          ctx.font = '600 9px ui-monospace, Consolas, monospace';
+          ctx.fillText(line2, cw.x, cw.y + 9.5);
+          ctx.restore();
+        }
+      }
     }
 
     renderPoleSockets(ctx, time) {
