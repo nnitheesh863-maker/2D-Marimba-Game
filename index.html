@@ -145,6 +145,12 @@
         <canvas id="marimba-mini-canvas" width="980" height="170" aria-label="Interactive Mini Marimba Keys"></canvas>
       </div>
 
+      <!-- Phase Advance Celebration Toast -->
+      <div id="phase-banner" class="phase-banner hidden" role="status" aria-live="polite">
+        <span class="pb-eyebrow" id="pb-eyebrow">PHASE 1 COMPLETE</span>
+        <strong id="pb-title">Moving Target Sweep</strong>
+      </div>
+
       <!-- Live Mission Objective & Progress Card (collapsible, top-left during campaign) -->
       <aside id="mission-card" class="mission-card hidden" aria-label="Mission Objectives">
         <div class="mc-header">
@@ -158,6 +164,10 @@
           </div>
         </div>
         <div id="mc-body" class="mc-body">
+          <div id="mc-challenge-bar" class="mc-challenge-bar hidden">
+            <span id="mc-phase-pill" class="mc-phase-pill">PHASE 1 / 3</span>
+            <span id="mc-attempts-pips" class="mc-attempts-pips" title="Remaining Attempts"></span>
+          </div>
           <p id="mc-brief" class="mc-brief">Enclose the C4 chamber bar with a valid closed loop.</p>
           <ul class="mc-checklist">
             <li id="chk-boundary"><span class="chk-dot"></span><span>Close valid boundary (3+ pts)</span></li>
@@ -605,6 +615,24 @@
             <button id="btn-pause-levels" class="lab-btn lab-btn-glass">Level Selection</button>
             <button id="btn-pause-settings" class="lab-btn lab-btn-glass">Settings</button>
             <button id="btn-pause-menu" class="lab-btn lab-btn-ghost">Main Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           OVERLAY: ATTEMPTS EXHAUSTED (Limited-Attempt Retry)
+           ========================================================= -->
+      <section id="overlay-failed" class="overlay-screen hidden" aria-label="Out of Attempts">
+        <div class="glass-card panel-compact">
+          <div class="card-corner tl" aria-hidden="true"></div>
+          <div class="card-corner tr" aria-hidden="true"></div>
+          <div class="complete-eyebrow fail-eyebrow">CALIBRATION EXHAUSTED</div>
+          <h2 id="fail-title" class="center-heading">Out of Attempts</h2>
+          <p id="fail-note" class="panel-note">You reached the attempt limit on this advanced challenge. Adjust your planimeter route and try again!</p>
+          <div class="stack-actions">
+            <button id="btn-fail-retry" class="lab-btn lab-btn-primary">Retry Challenge</button>
+            <button id="btn-fail-levels" class="lab-btn lab-btn-glass">Level Selection</button>
+            <button id="btn-fail-menu" class="lab-btn lab-btn-ghost">Main Menu</button>
           </div>
         </div>
       </section>

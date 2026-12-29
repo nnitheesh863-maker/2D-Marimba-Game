@@ -1633,22 +1633,88 @@
     },
     {
       id: 2,
-      title: 'Two Voices',
-      shapeType: 'RECTANGLE',
-      tolerance: 0.5,
-      missionText: 'Enclose both E4 and G4 resonance bars in a single closed rectangle.',
-      targetArea: 12,
+      title: 'Harmonic Gauntlet',
+      shapeType: '3-PHASE GAUNTLET',
+      tolerance: 0.25,
+      maxAttempts: 5,
+      missionText: 'Phase 1/3: Cut a beveled trapezoid past the dampener to enclose E4 & strike A4.',
+      targetArea: 10,
       parPerimeter: 14,
-      L1: 8.0,
-      L2: 8.0,
-      poles: [{ id: 'A', x: -0.9, y: 4.0 }],
+      L1: 6.0,
+      L2: 6.0,
+      poles: [{ id: 'A', x: 6.0, y: 8.95 }],
       defaultPole: 0,
       bars: [
-        { id: 'b1', note: 'E4', type: 'chamber', x: 4.5, y: 3.5, w: 1.25, h: 0.68 },
-        { id: 'b2', note: 'G4', type: 'chamber', x: 7.5, y: 3.5, w: 1.25, h: 0.68 }
+        { id: 'p1_e4', note: 'E4', type: 'chamber', x: 5.0, y: 3.5, w: 1.1, h: 0.62 },
+        { id: 'p1_a4', note: 'A4', type: 'strike',  x: 7.0, y: 3.0, w: 1.0, h: 0.52, strikeW: 0.72, strikeH: 0.45 }
       ],
-      dampeners: [],
-      hint: 'Enclose both rosewood chamber bars E4 and G4 inside a 4×3 loop (Area 12 u²).'
+      dampeners: [
+        { x: 7.35, y: 1.35, w: 1.35, h: 1.35 }
+      ],
+      hint: 'Phase 1: Trace (4,2)→(6,2)→(8,4)→(8,5)→(4,5) (Area 10). Phase 2 introduces a moving C5 target! Phase 3 requires Pole B (Area 14).',
+      phases: [
+        {
+          label: 'BEVELED TRAPEZOID',
+          title: 'Phase 1 · Diagonal Bevel',
+          tolerance: 0.25,
+          missionText: 'Phase 1/3: Cut a beveled trapezoid (Area 10) enclosing E4 & striking A4.',
+          targetArea: 10,
+          parPerimeter: 14,
+          L1: 6.0,
+          L2: 6.0,
+          poles: [{ id: 'A', x: 6.0, y: 8.95 }],
+          defaultPole: 0,
+          bars: [
+            { id: 'p1_e4', note: 'E4', type: 'chamber', x: 5.0, y: 3.5, w: 1.1, h: 0.62 },
+            { id: 'p1_a4', note: 'A4', type: 'strike',  x: 7.0, y: 3.0, w: 1.0, h: 0.52, strikeW: 0.72, strikeH: 0.45 }
+          ],
+          dampeners: [
+            { x: 7.35, y: 1.35, w: 1.35, h: 1.35 }
+          ]
+        },
+        {
+          label: 'MOVING TARGET',
+          title: 'Phase 2 · Moving Target Sweep',
+          tolerance: 0.1,
+          missionText: 'Phase 2/3: Enclose G4 AND capture the oscillating C5 target inside Area 12!',
+          targetArea: 12,
+          parPerimeter: 14,
+          L1: 8.0,
+          L2: 8.0,
+          poles: [{ id: 'A', x: -0.9, y: 4.0 }],
+          defaultPole: 0,
+          bars: [
+            { id: 'p2_g4', note: 'G4', type: 'chamber', x: 6.0, y: 4.2, w: 1.25, h: 0.62 },
+            { id: 'p2_c5', note: 'C5', type: 'chamber', x: 6.0, y: 3.0, w: 1.05, h: 0.54, motion: { axis: 'x', origin: 6.0, amp: 1.25, speed: 1.45, phase: 0 } }
+          ],
+          dampeners: []
+        },
+        {
+          label: 'GRAND FINALE',
+          title: 'Phase 3 · Counterpoint Finale',
+          tolerance: 0.02,
+          missionText: 'Phase 3/3: Switch to Pole B, weave past both dampeners for EXACT Area 14 & chime all 4 bars!',
+          targetArea: 14,
+          parPerimeter: 22,
+          L1: 5.2,
+          L2: 5.2,
+          poles: [
+            { id: 'A', x: -0.9, y: 2.5 },
+            { id: 'B', x: 12.9, y: 5.5 }
+          ],
+          defaultPole: 0,
+          bars: [
+            { id: 'p3_e4', note: 'E4', type: 'chamber', x: 5.5, y: 4.5, w: 0.85, h: 0.58 },
+            { id: 'p3_g4', note: 'G4', type: 'chamber', x: 9.0, y: 3.5, w: 1.15, h: 0.60, motion: { axis: 'y', origin: 3.5, amp: 0.72, speed: 1.65, phase: 0.8 } },
+            { id: 'p3_a4', note: 'A4', type: 'strike',  x: 7.0, y: 4.0, w: 1.05, h: 0.50, strikeW: 0.85, strikeH: 0.40 },
+            { id: 'p3_c5', note: 'C5', type: 'strike',  x: 6.5, y: 6.0, w: 1.05, h: 0.50, strikeW: 0.85, strikeH: 0.40 }
+          ],
+          dampeners: [
+            { x: 6.15, y: 2.15, w: 1.7, h: 1.7 },
+            { x: 8.15, y: 5.15, w: 1.7, h: 1.7 }
+          ]
+        }
+      ]
     },
     {
       id: 3,
@@ -2237,6 +2303,10 @@
         clearTimeout(this.winTimer);
         this.winTimer = null;
       }
+      if (this.failTimer) {
+        clearTimeout(this.failTimer);
+        this.failTimer = null;
+      }
     }
 
     openOverlay(targetOverlay) {
@@ -2574,12 +2644,17 @@
       }
       if (s.missionCard) s.missionCard.classList.toggle('hidden', newMode !== 'PLAYING');
       if (s.tutorialBanner && newMode !== 'PLAYING') s.tutorialBanner.classList.add('hidden');
+      if (newMode !== 'PLAYING') {
+        clearTimeout(this.phaseBannerTimer);
+        if (s.phaseBanner) s.phaseBanner.classList.add('hidden');
+      }
       s.freeplayBar.classList.toggle('hidden', newMode !== 'FREEPLAY');
       s.overlayMenu.classList.toggle('hidden', newMode !== 'MENU');
       s.overlayLevels.classList.toggle('hidden', newMode !== 'LEVEL_SELECT');
       s.overlayInstructions.classList.toggle('hidden', newMode !== 'INSTRUCTIONS');
       s.overlaySettings.classList.toggle('hidden', newMode !== 'SETTINGS');
       s.overlayPause.classList.toggle('hidden', newMode !== 'PAUSED');
+      if (s.overlayFailed) s.overlayFailed.classList.toggle('hidden', newMode !== 'FAILED');
       s.overlayComplete.classList.toggle('hidden', newMode !== 'LEVEL_COMPLETE');
 
       if (inMenuChrome) {
@@ -2597,9 +2672,52 @@
       this.syncHUD();
     }
 
+    /** Clones a level or phase object so moving targets oscillate safely without mutating frozen config */
+    instantiatePhase(baseLevel, phaseIndex = 0) {
+      const hasPhases = Array.isArray(baseLevel.phases) && baseLevel.phases.length > 0;
+      const src = hasPhases ? baseLevel.phases[MathUtil.clamp(phaseIndex, 0, baseLevel.phases.length - 1)] : baseLevel;
+      const activeBars = (src.bars || []).map(b => ({
+        ...b,
+        motion: b.motion ? { ...b.motion } : null
+      }));
+      return {
+        ...baseLevel,
+        shapeType: src.label || baseLevel.shapeType,
+        tolerance: typeof src.tolerance === 'number' ? src.tolerance : baseLevel.tolerance,
+        missionText: src.missionText || baseLevel.missionText,
+        targetArea: src.targetArea,
+        parPerimeter: src.parPerimeter,
+        L1: src.L1,
+        L2: src.L2,
+        poles: src.poles,
+        defaultPole: src.defaultPole || 0,
+        bars: activeBars,
+        dampeners: src.dampeners || [],
+        phaseTitle: src.title || baseLevel.title
+      };
+    }
+
+    showPhaseBanner(eyebrow, title) {
+      if (!this.ui.phaseBanner) return;
+      if (this.ui.pbEyebrow) this.ui.pbEyebrow.textContent = eyebrow;
+      if (this.ui.pbTitle) this.ui.pbTitle.textContent = title;
+      this.ui.phaseBanner.classList.remove('hidden');
+      clearTimeout(this.phaseBannerTimer);
+      this.phaseBannerTimer = setTimeout(() => {
+        if (this.ui.phaseBanner) this.ui.phaseBanner.classList.add('hidden');
+      }, 2200);
+    }
+
     startLevel(index) {
       this.levelIndex = MathUtil.clamp(index, 0, LevelLibrary.length - 1);
-      this.level = LevelLibrary[this.levelIndex];
+      this.baseLevel = LevelLibrary[this.levelIndex];
+      this.phaseIndex = 0;
+      this.totalPhases = Array.isArray(this.baseLevel.phases) ? this.baseLevel.phases.length : 1;
+      this.maxAttempts = typeof this.baseLevel.maxAttempts === 'number' ? this.baseLevel.maxAttempts : 0;
+      this.attemptsLeft = this.maxAttempts;
+      this._lastAttKey = '';
+      this.motionTime = 0;
+      this.level = this.instantiatePhase(this.baseLevel, 0);
       this.poleIndex = this.level.defaultPole || 0;
       const pole = this.level.poles[this.poleIndex];
       this.polePos = { x: pole.x, y: pole.y };
@@ -2624,6 +2742,7 @@
       this.blockedFlash = 0;
       this.movingPoleMode = false;
       if (this.ui.mcFeedback) this.ui.mcFeedback.classList.add('hidden');
+      if (this.ui.phaseBanner) this.ui.phaseBanner.classList.add('hidden');
       this.wheelAngle = 0;
       this.displayArea = 0;
       this.lastTickUnit = 0;
@@ -2640,6 +2759,9 @@
       if (this.tutorialActive && this.ui.marimbaDrawer) {
         this.ui.marimbaDrawer.classList.remove('hidden');
         if (this.ui.btnHudMarimba) this.ui.btnHudMarimba.classList.add('active');
+      }
+      if (this.totalPhases > 1) {
+        this.showPhaseBanner(`FOLIO ${Config.ROMAN[this.levelIndex]} · ${this.totalPhases} PHASES`, this.level.phaseTitle);
       }
       this.syncTutorial();
       this.ui.footerStatus.textContent =
@@ -2868,6 +2990,29 @@
       const tol = typeof lvl.tolerance === 'number' ? lvl.tolerance : 0.02;
       const unitCode = this.save ? this.save.unit : 'u';
       const prec = this.save ? this.save.precision : 2;
+
+      if (ui.mcChallengeBar) {
+        const showBar = this.totalPhases > 1 || this.maxAttempts > 0;
+        ui.mcChallengeBar.classList.toggle('hidden', !showBar);
+        if (showBar) {
+          if (ui.mcPhasePill) {
+            ui.mcPhasePill.textContent = `PHASE ${(this.phaseIndex || 0) + 1} / ${this.totalPhases || 1}`;
+          }
+          if (ui.mcAttemptsPips && this.maxAttempts > 0) {
+            const attKey = `${this.attemptsLeft}/${this.maxAttempts}`;
+            if (this._lastAttKey !== attKey) {
+              this._lastAttKey = attKey;
+              let pips = '';
+              for (let i = 0; i < this.maxAttempts; i++) {
+                const alive = i < this.attemptsLeft;
+                const warn = alive && this.attemptsLeft === 1;
+                pips += `<span class="att-pip${alive ? (warn ? ' warn' : '') : ' used'}"></span>`;
+              }
+              ui.mcAttemptsPips.innerHTML = pips;
+            }
+          }
+        }
+      }
 
       if (ui.mcShapeBadge) ui.mcShapeBadge.textContent = lvl.shapeType || 'POLYGON';
       if (ui.mcTol) {
@@ -3232,6 +3377,39 @@
       const accuracyPct = this.computeAccuracyPct(absA, target);
 
       if (areaMatch && allBarsLit) {
+        // Multi-phase progression (e.g. Level 2 Harmonic Gauntlet: Phase 1 -> 2 -> 3!)
+        if (this.totalPhases > 1 && this.phaseIndex < this.totalPhases - 1) {
+          const finishedPhase = this.phaseIndex + 1;
+          const notes = requiredBars.map(b => b.note);
+          this.audio.playMeasurementComplete(notes, true);
+          this.fx.spawnConfettiBurst(center.x, center.y, 26);
+          this.fx.spawnLabel(center.x, center.y, `PHASE ${finishedPhase} CLEAR!`, '#a8ffe0', 1.3);
+
+          this.phaseIndex++;
+          this.level = this.instantiatePhase(this.baseLevel, this.phaseIndex);
+          this.poleIndex = this.level.defaultPole || 0;
+          const np = this.level.poles[this.poleIndex];
+          this.polePos = { x: np.x, y: np.y };
+          this.L1 = this.level.L1;
+          this.L2 = this.level.L2;
+          this.vertices = [];
+          this.closed = false;
+          this.selectedVertex = -1;
+          this.hoverVertex = -1;
+          this.hoverMidpoint = null;
+          this.activeBars = new Set();
+          this.chordAuditioned = false;
+          this.stopBoundarySweep();
+          if (this.marimba) {
+            this.marimba.setTargetNotes(this.level.bars.map(b => b.note));
+            this.marimba.setLitNotes([]);
+          }
+          this.showPhaseBanner(`PHASE ${finishedPhase} COMPLETE`, this.level.phaseTitle);
+          this.showMissionFeedback(`✓ Advancing to ${this.level.phaseTitle}!`, true);
+          this.syncHUD();
+          return;
+        }
+
         const perim = m.perimeter;
         let stars = 1;
         if (perim <= this.level.parPerimeter + 2.5 && (this.mistakes || 0) <= 3) stars = 2;
@@ -3246,11 +3424,12 @@
         }
         this.showMissionFeedback(`✓ Challenge complete · ${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}% accuracy!`, true);
 
-        const basePts = 1000;
+        const basePts = this.totalPhases > 1 ? 1500 : 1000;
         const accPts = Math.round(accuracyPct * 5);
         const parPts = perim <= this.level.parPerimeter + 0.15 ? 250 : 0;
+        const attPts = this.maxAttempts > 0 ? this.attemptsLeft * 100 : 0;
         const cleanPts = (this.mistakes || 0) === 0 ? 250 : (this.mistakes === 1 ? 120 : 0);
-        const totalScore = basePts + accPts + parPts + cleanPts;
+        const totalScore = basePts + accPts + parPts + cleanPts + attPts;
 
         const notes = requiredBars.map(b => b.note);
         this.audio.playVictoryChord(notes);
@@ -3285,6 +3464,7 @@
         if (this.ui.statScoreBreak) {
           const parts = [`Base ${basePts}`, `Acc +${accPts}`];
           if (parPts) parts.push(`Par +${parPts}`);
+          if (attPts) parts.push(`Left +${attPts}`);
           if (cleanPts) parts.push(`Clean +${cleanPts}`);
           this.ui.statScoreBreak.textContent = parts.join(' · ');
         }
@@ -3328,6 +3508,25 @@
           this.recordMistake(`Missing marimba chime: ${missing}`);
           this.fx.spawnLabel(center.x, center.y, `Miss: ${missing}`, '#e87a64', 1.1);
         }
+        // Consume limited attempt on failed closed loop when maxAttempts is active!
+        if (this.maxAttempts > 0) {
+          this.attemptsLeft = Math.max(0, this.attemptsLeft - 1);
+          this.syncMissionCard();
+          if (this.attemptsLeft <= 0) {
+            this.audio.playCommandError();
+            if (this.ui.failTitle) this.ui.failTitle.textContent = `${this.baseLevel.title} · Failed`;
+            if (this.ui.failNote) {
+              this.ui.failNote.textContent = `Out of attempts during ${this.level.phaseTitle || 'this phase'}. Retry to master the geometry and moving targets!`;
+            }
+            clearTimeout(this.failTimer);
+            this.failTimer = setTimeout(() => {
+              this.failTimer = null;
+              if (this.mode === 'PLAYING' && this.attemptsLeft <= 0) {
+                this.setMode('FAILED');
+              }
+            }, 520);
+          }
+        }
       }
     }
 
@@ -3360,6 +3559,25 @@
       if (this.blockedFlash > 0) {
         this.blockedFlash = Math.max(0, this.blockedFlash - dt * 2.2);
         if (this.blockedFlash <= 0.01) this.blockedDampener = null;
+      }
+
+      // Advance moving measurement target bars smoothly using delta-time!
+      if (this.mode === 'PLAYING' && this.level && this.level.bars) {
+        const speedScale = (this.save && this.save.reducedMotion) ? 0.45 : 1.0;
+        this.motionTime = (this.motionTime || 0) + dt * speedScale;
+        let movedAny = false;
+        for (let i = 0; i < this.level.bars.length; i++) {
+          const b = this.level.bars[i];
+          if (!b.motion) continue;
+          const m = b.motion;
+          const val = m.origin + Math.sin(this.motionTime * m.speed + (m.phase || 0)) * m.amp;
+          if (m.axis === 'x') b.x = val; else b.y = val;
+          movedAny = true;
+        }
+        if (movedAny && this.vertices.length >= 3) {
+          this.recomputeActiveBars(false);
+          this.syncMissionCard();
+        }
       }
 
       if (this.sweepActive && this.closed && this.vertices.length >= 3) {
@@ -5191,6 +5409,22 @@
     renderMarimbaBars(ctx, time) {
       const bars = this.state.getActiveBarsList();
       for (const b of bars) {
+        // Draw dashed oscillation rail track behind moving measurement targets!
+        if (b.motion) {
+          const m = b.motion;
+          const p1 = m.axis === 'x' ? gridToWorld(m.origin - m.amp, b.y) : gridToWorld(b.x, m.origin - m.amp);
+          const p2 = m.axis === 'x' ? gridToWorld(m.origin + m.amp, b.y) : gridToWorld(b.x, m.origin + m.amp);
+          ctx.save();
+          ctx.setLineDash([5, 5]);
+          ctx.strokeStyle = 'rgba(79, 209, 197, 0.48)';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(79, 209, 197, 0.65)';
+          ctx.beginPath(); ctx.arc(p1.x, p1.y, 3.2, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(p2.x, p2.y, 3.2, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
         const lit = this.state.activeBars.has(b.id);
         const vib = this.fx.getBarOffset(b.id);
         const glow = this.fx.getBarGlow(b.id);
@@ -6160,7 +6394,19 @@
         overlayInstructions: id('overlay-instructions'),
         overlaySettings: id('overlay-settings'),
         overlayPause: id('overlay-pause'),
+        overlayFailed: id('overlay-failed'),
         overlayComplete: id('overlay-complete'),
+        phaseBanner: id('phase-banner'),
+        pbEyebrow: id('pb-eyebrow'),
+        pbTitle: id('pb-title'),
+        mcChallengeBar: id('mc-challenge-bar'),
+        mcPhasePill: id('mc-phase-pill'),
+        mcAttemptsPips: id('mc-attempts-pips'),
+        failTitle: id('fail-title'),
+        failNote: id('fail-note'),
+        btnFailRetry: id('btn-fail-retry'),
+        btnFailLevels: id('btn-fail-levels'),
+        btnFailMenu: id('btn-fail-menu'),
         menuStarsSummary: id('menu-stars-summary'),
         playBtnTag: id('play-btn-tag'),
         levelsGrid: id('levels-grid'),
@@ -6520,6 +6766,9 @@
       });
       click(u.btnCompleteRetry, () => s.startLevel(s.levelIndex));
       click(u.btnCompleteLevels, () => s.setMode('LEVEL_SELECT'));
+      click(u.btnFailRetry, () => s.startLevel(s.levelIndex));
+      click(u.btnFailLevels, () => s.openOverlay('LEVEL_SELECT'));
+      click(u.btnFailMenu, () => s.setMode('MENU'));
 
       // Freeplay Controls
       u.sliderL1.addEventListener('input', () => {
