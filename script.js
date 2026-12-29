@@ -1877,86 +1877,56 @@
     {
       id: 2,
       title: 'Harmonic Gauntlet',
-      shapeType: '3-PHASE GAUNTLET',
-      tolerance: 0.75,
-      maxAttempts: 12,
-      timeLimitSec: 480,
-      missionText: 'Phase 1/3: Cut a beveled trapezoid past the dampener to enclose E4 & strike A4.',
-      targetArea: 10,
-      parPerimeter: 16,
-      L1: 6.0,
-      L2: 6.0,
-      poles: [{ id: 'A', x: 6.0, y: 8.95 }],
+      shapeType: '2-PHASE DUET',
+      tolerance: 1.0,
+      timeLimitSec: 600,
+      missionText: 'Phase 1/2: Trace a 4×3 rectangle (Area 12) enclosing E4 & crossing A4.',
+      targetArea: 12,
+      parPerimeter: 14,
+      L1: 8.0,
+      L2: 8.0,
+      poles: [{ id: 'A', x: -0.9, y: 4.0 }],
       defaultPole: 0,
       bars: [
-        { id: 'p1_e4', note: 'E4', type: 'chamber', x: 5.0, y: 3.5, w: 1.1, h: 0.62 },
-        { id: 'p1_a4', note: 'A4', type: 'strike',  x: 7.0, y: 3.0, w: 1.0, h: 0.52, strikeW: 0.72, strikeH: 0.45 }
+        { id: 'p1_e4', note: 'E4', type: 'chamber', x: 5.5, y: 3.5, w: 1.15, h: 0.62 },
+        { id: 'p1_a4', note: 'A4', type: 'strike',  x: 8.0, y: 3.5, w: 1.05, h: 0.54, strikeW: 0.90, strikeH: 0.42 }
       ],
-      dampeners: [
-        { x: 7.35, y: 1.35, w: 1.35, h: 1.35 }
-      ],
-      hint: 'Phase 1: Trace (4,2)→(6,2)→(8,4)→(8,5)→(4,5) (Area 10). Phase 2 introduces a moving C5 target! Phase 3 requires Pole B (Area 14).',
+      dampeners: [],
+      hint: 'Both phases use an easy 4×3 rectangle (4,2)→(8,2)→(8,5)→(4,5) (Area 12). Phase 2 adds a gently moving C5 bar!',
       phases: [
         {
-          label: 'BEVELED TRAPEZOID',
-          title: 'Phase 1 · Diagonal Bevel',
-          tolerance: 0.75,
-          missionText: 'Phase 1/3: Cut a beveled trapezoid (Area 10) enclosing E4 & striking A4.',
-          targetArea: 10,
-          parPerimeter: 16,
-          L1: 6.0,
-          L2: 6.0,
-          poles: [{ id: 'A', x: 6.0, y: 8.95 }],
-          defaultPole: 0,
-          bars: [
-            { id: 'p1_e4', note: 'E4', type: 'chamber', x: 5.0, y: 3.5, w: 1.1, h: 0.62 },
-            { id: 'p1_a4', note: 'A4', type: 'strike',  x: 7.0, y: 3.0, w: 1.0, h: 0.52, strikeW: 0.72, strikeH: 0.45 }
-          ],
-          dampeners: [
-            { x: 7.35, y: 1.35, w: 1.35, h: 1.35 }
-          ]
-        },
-        {
-          label: 'MOVING TARGET',
-          title: 'Phase 2 · Moving Target Sweep',
-          tolerance: 0.75,
-          missionText: 'Phase 2/3: Enclose G4 AND capture the oscillating C5 target inside Area 12!',
+          label: 'WARM-UP RECTANGLE',
+          title: 'Phase 1 · Steady Rectangle',
+          tolerance: 1.0,
+          missionText: 'Phase 1/2: Trace a 4×3 rectangle (Area 12) enclosing E4 & crossing A4.',
           targetArea: 12,
-          parPerimeter: 16,
+          parPerimeter: 14,
           L1: 8.0,
           L2: 8.0,
           poles: [{ id: 'A', x: -0.9, y: 4.0 }],
           defaultPole: 0,
           bars: [
-            { id: 'p2_g4', note: 'G4', type: 'chamber', x: 6.0, y: 4.2, w: 1.25, h: 0.62 },
-            { id: 'p2_c5', note: 'C5', type: 'chamber', x: 6.0, y: 3.0, w: 1.05, h: 0.54, motion: { axis: 'x', origin: 6.0, amp: 0.85, speed: 0.65, phase: 0 } }
+            { id: 'p1_e4', note: 'E4', type: 'chamber', x: 5.5, y: 3.5, w: 1.15, h: 0.62 },
+            { id: 'p1_a4', note: 'A4', type: 'strike',  x: 8.0, y: 3.5, w: 1.05, h: 0.54, strikeW: 0.90, strikeH: 0.42 }
           ],
           dampeners: []
         },
         {
-          label: 'GRAND FINALE',
-          title: 'Phase 3 · Counterpoint Finale',
-          tolerance: 0.75,
-          missionText: 'Phase 3/3: Switch to Pole B, weave past both dampeners for Area 14 & chime all 4 bars!',
-          targetArea: 14,
-          parPerimeter: 24,
-          L1: 6.0,
-          L2: 6.0,
-          poles: [
-            { id: 'A', x: -0.9, y: 2.5 },
-            { id: 'B', x: 12.9, y: 5.5 }
-          ],
+          label: 'MOVING TARGET',
+          title: 'Phase 2 · Gentle Moving Note',
+          tolerance: 1.0,
+          missionText: 'Phase 2/2: Trace a 4×3 rectangle (Area 12) enclosing G4 and the moving C5 bar!',
+          targetArea: 12,
+          parPerimeter: 14,
+          L1: 8.0,
+          L2: 8.0,
+          poles: [{ id: 'A', x: -0.9, y: 4.0 }],
           defaultPole: 0,
           bars: [
-            { id: 'p3_e4', note: 'E4', type: 'chamber', x: 5.5, y: 4.5, w: 0.85, h: 0.58 },
-            { id: 'p3_g4', note: 'G4', type: 'chamber', x: 9.0, y: 3.5, w: 1.15, h: 0.60, motion: { axis: 'y', origin: 3.5, amp: 0.45, speed: 0.65, phase: 0.8 } },
-            { id: 'p3_a4', note: 'A4', type: 'strike',  x: 7.0, y: 4.0, w: 1.05, h: 0.50, strikeW: 0.85, strikeH: 0.40 },
-            { id: 'p3_c5', note: 'C5', type: 'strike',  x: 6.5, y: 6.0, w: 1.05, h: 0.50, strikeW: 0.85, strikeH: 0.40 }
+            { id: 'p2_g4', note: 'G4', type: 'chamber', x: 6.0, y: 4.1, w: 1.25, h: 0.62 },
+            { id: 'p2_c5', note: 'C5', type: 'chamber', x: 6.0, y: 2.9, w: 1.05, h: 0.54, motion: { axis: 'x', origin: 6.0, amp: 0.70, speed: 0.55, phase: 0 } }
           ],
-          dampeners: [
-            { x: 6.15, y: 2.15, w: 1.7, h: 1.7 },
-            { x: 8.15, y: 5.15, w: 1.7, h: 1.7 }
-          ]
+          dampeners: []
         }
       ]
     },
