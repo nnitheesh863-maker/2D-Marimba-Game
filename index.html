@@ -81,6 +81,22 @@
     <main id="canvas-stage" class="canvas-stage">
       <canvas id="game-canvas" aria-label="Marimba Planimeter Acoustic Geometry Canvas"></canvas>
 
+      <!-- Guided Level 1 Interactive Tutorial Banner -->
+      <div id="tutorial-banner" class="tutorial-banner hidden" role="status" aria-live="polite">
+        <div class="tut-steps" id="tut-steps" aria-hidden="true">
+          <span class="tut-dot active"></span>
+          <span class="tut-dot"></span>
+          <span class="tut-dot"></span>
+          <span class="tut-dot"></span>
+          <span class="tut-dot"></span>
+        </div>
+        <div class="tut-content">
+          <strong id="tut-title">Step 1 · Hear the Target Note</strong>
+          <span id="tut-desc">Tap the glowing <b>C4</b> key on the marimba keyboard below.</span>
+        </div>
+        <button id="btn-tut-skip" class="tut-skip" title="Dismiss tutorial overlay">Skip</button>
+      </div>
+
       <!-- Subtle floating hint banner -->
       <div id="hint-banner" class="hint-banner hidden" role="status">
         <span class="hint-badge">FOLIO NOTE</span>
@@ -340,6 +356,7 @@
               <h2>Level Selection</h2>
             </div>
             <div class="panel-header-right">
+              <button id="btn-unlock-all" class="mini-btn" title="Unlock all folios for free exploration">Unlock All</button>
               <span id="total-stars-badge" class="stars-badge">★ 0 / 30</span>
               <button id="btn-levels-back" class="icon-btn" aria-label="Close Level Selection">&times;</button>
             </div>
@@ -602,6 +619,15 @@
           <div class="complete-eyebrow" id="complete-eyebrow">Folio Harmonized</div>
           <h2 id="complete-title" class="center-heading">First Resonance</h2>
           <div id="complete-stars" class="complete-stars" aria-label="Stars earned"></div>
+          <div id="complete-unlock-badge" class="unlock-badge hidden">
+            <span class="unlock-spark">✦</span>
+            <span id="complete-unlock-text">FOLIO II UNLOCKED!</span>
+          </div>
+          <div id="complete-score-banner" class="score-banner">
+            <span class="sb-label">SCORE</span>
+            <strong id="stat-score">1,500</strong>
+            <span id="stat-score-break" class="sb-break">Base 1000 · Acc +500</span>
+          </div>
           <div class="complete-stats">
             <div class="stat-box">
               <span class="stat-label">Measured Area</span>

@@ -1916,6 +1916,26 @@
       }
     }
 
+    /** Lush celebratory golden/teal/emerald confetti sparkle burst on Victory! */
+    spawnConfettiBurst(gx = 6, gy = 3.5, count = 42) {
+      const palette = ['#ffe6a3', '#f2cf78', '#4fd1c5', '#48d5a3', '#fff6dc'];
+      const p = gridToWorld(gx, gy);
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 90 + Math.random() * 260;
+        this.particles.push({
+          x: p.x + (Math.random() - 0.5) * 80,
+          y: p.y + (Math.random() - 0.5) * 40,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 90,
+          life: 0.85 + Math.random() * 0.85,
+          maxLife: 1.7,
+          size: 2.5 + Math.random() * 4.2,
+          color: palette[i % palette.length]
+        });
+      }
+    }
+
     spawnLabel(gx, gy, text, color = '#f6d88a', scale = 1.0) {
       const p = gridToWorld(gx, gy);
       this.labels.push({
@@ -2061,6 +2081,7 @@
     loadSave() {
       const defaults = {
         stars: {},
+        unlockedAll: false,
         muted: false,
         volume: 0.72,
         noteDuration: 1.2,
@@ -2079,6 +2100,7 @@
           const parsed = JSON.parse(raw);
           return {
             stars: parsed.stars || {},
+            unlockedAll: !!parsed.unlockedAll,
             muted: !!parsed.muted,
             volume: typeof parsed.volume === 'number' ? MathUtil.clamp(parsed.volume, 0, 1) : 0.72,
             noteDuration: typeof parsed.noteDuration === 'number' ? MathUtil.clamp(parsed.noteDuration, 0.4, 2.4) : 1.2,
@@ -2096,9 +2118,16 @@
       return defaults;
     }
 
+    isLevelUnlocked(index) {
+      if (index === 0) return true;
+      if (this.save && this.save.unlockedAll) return true;
+      const prevLvl = LevelLibrary[index - 1];
+      return !!(prevLvl && this.save && this.save.stars[prevLvl.id] > 0);
+    }
+
     getNextPlayableIndex() {
       for (let i = 0; i < LevelLibrary.length; i++) {
-        if (!this.save.stars[LevelLibrary[i].id]) return i;
+        if (this.isLevelUnlocked(i) && !this.save.stars[LevelLibrary[i].id]) return i;
       }
       return 0;
     }
@@ -2175,6 +2204,7 @@
 
     resetProgress() {
       this.save.stars = {};
+      this.save.unlockedAll = false;
       this.persistSave();
       this.syncMenuSummary();
       if (this.mode === 'LEVEL_SELECT') this.renderLevelSelectGrid();
@@ -2543,6 +2573,7 @@
         if (s.btnHudInspector) s.btnHudInspector.classList.remove('active');
       }
       if (s.missionCard) s.missionCard.classList.toggle('hidden', newMode !== 'PLAYING');
+      if (s.tutorialBanner && newMode !== 'PLAYING') s.tutorialBanner.classList.add('hidden');
       s.freeplayBar.classList.toggle('hidden', newMode !== 'FREEPLAY');
       s.overlayMenu.classList.toggle('hidden', newMode !== 'MENU');
       s.overlayLevels.classList.toggle('hidden', newMode !== 'LEVEL_SELECT');
@@ -2579,6 +2610,12 @@
       this.undoCount = 0;
       this.mistakes = 0;
       this.chordAuditioned = false;
+      this.tutorialActive = (this.level.id === 1);
+      this.tutorialStep = 0;
+      this.tutorialDismissed = false;
+      this.tutorialGuidePath = [
+        { x: 4, y: 2 }, { x: 7, y: 2 }, { x: 7, y: 5 }, { x: 4, y: 5 }
+      ];
       this.activeBars = new Set();
       this.selectedVertex = -1;
       this.hoverVertex = -1;
@@ -2600,6 +2637,11 @@
       }
       this.ui.hintBanner.classList.add('hidden');
       this.setMode('PLAYING');
+      if (this.tutorialActive && this.ui.marimbaDrawer) {
+        this.ui.marimbaDrawer.classList.remove('hidden');
+        if (this.ui.btnHudMarimba) this.ui.btnHudMarimba.classList.add('active');
+      }
+      this.syncTutorial();
       this.ui.footerStatus.textContent =
         this.level.poles.length > 1
           ? 'Tip: Click brass pole sockets (or press P) to reposition the anchor.'
@@ -2734,6 +2776,74 @@
       if (ok) el.classList.add('ok');
     }
 
+    syncTutorial() {
+      const ui = this.ui;
+      if (!ui.tutorialBanner) return;
+      if (this.mode !== 'PLAYING' || !this.tutorialActive || this.tutorialDismissed) {
+        ui.tutorialBanner.classList.add('hidden');
+        return;
+      }
+
+      if (this.tutorialStep === 0 && this.chordAuditioned) {
+        this.tutorialStep = 1;
+      }
+      if (this.tutorialStep === 1 && (this.vertices.length >= 1 || (this.hoverPeg && this.hoverPeg.x === 4 && this.hoverPeg.y === 2))) {
+        this.tutorialStep = 2;
+      }
+      if (this.tutorialStep <= 2 && this.vertices.length >= 3) {
+        this.tutorialStep = 3;
+      }
+      if (this.tutorialStep <= 3 && this.closed) {
+        this.tutorialStep = 4;
+      }
+
+      const steps = [
+        {
+          title: 'Step 1 of 5 · Hear the Target Note',
+          desc: 'Tap the glowing <b>C4</b> key on the marimba below (or press <b>♪ Chord</b>) to hear your note.'
+        },
+        {
+          title: 'Step 2 of 5 · Aim the Planimeter Pointer',
+          desc: 'Glide your pointer to the pulsing corner peg <b>(4, 2)</b> — watch both brass arms track smoothly.'
+        },
+        {
+          title: 'Step 3 of 5 · Trace the Square',
+          desc: 'Follow the dashed blueprint corners <b>1 → 2 → 3 → 4</b> around the C4 rosewood bar.'
+        },
+        {
+          title: 'Step 4 of 5 · Seal the Boundary',
+          desc: 'Click back on gold anchor <b>1</b> (or tap <b>E4 · BND</b>) to close the loop &amp; measure area!'
+        },
+        {
+          title: 'Step 5 of 5 · Area Verified!',
+          desc: 'Tap <b>F4 · AREA</b> (or press <b>I</b>) to inspect the Shoelace breakdown as Folio II unlocks!'
+        }
+      ];
+
+      const info = steps[MathUtil.clamp(this.tutorialStep, 0, steps.length - 1)];
+      ui.tutorialBanner.classList.remove('hidden');
+      if (ui.tutTitle) ui.tutTitle.textContent = info.title;
+      if (ui.tutDesc) ui.tutDesc.innerHTML = info.desc;
+      if (ui.tutSteps) {
+        const dots = ui.tutSteps.querySelectorAll('.tut-dot');
+        dots.forEach((d, idx) => {
+          d.classList.toggle('done', idx < this.tutorialStep);
+          d.classList.toggle('active', idx === this.tutorialStep);
+        });
+      }
+
+      if (this.marimba) {
+        if (this.tutorialStep === 0) this.marimba.selectKey('C4');
+        else if (this.tutorialStep === 3) this.marimba.selectKey('E4');
+        else if (this.tutorialStep === 4) this.marimba.selectKey('F4');
+      }
+    }
+
+    dismissTutorial() {
+      this.tutorialDismissed = true;
+      if (this.ui.tutorialBanner) this.ui.tutorialBanner.classList.add('hidden');
+    }
+
     auditionMissionChord() {
       if (!this.level || !this.level.bars) return;
       const notes = this.level.bars.map(b => b.note);
@@ -2742,6 +2852,7 @@
       else this.audio.playVictoryChord(notes);
       this.showMissionFeedback(`♪ Target chord: ${notes.join(' · ')}`, true);
       this.syncMissionCard();
+      this.syncTutorial();
     }
 
     computeAccuracyPct(absArea, targetArea) {
@@ -3127,12 +3238,19 @@
         if (Math.abs(absA - target) <= 0.02 && perim <= this.level.parPerimeter + 0.15 && (this.mistakes || 0) <= 1) stars = 3;
 
         const prevBest = this.save.stars[this.level.id] || 0;
+        const wasLockedNext = this.levelIndex < LevelLibrary.length - 1 && !this.isLevelUnlocked(this.levelIndex + 1);
         if (stars > prevBest) {
           this.save.stars[this.level.id] = stars;
           this.persistSave();
           this.syncMenuSummary();
         }
         this.showMissionFeedback(`✓ Challenge complete · ${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}% accuracy!`, true);
+
+        const basePts = 1000;
+        const accPts = Math.round(accuracyPct * 5);
+        const parPts = perim <= this.level.parPerimeter + 0.15 ? 250 : 0;
+        const cleanPts = (this.mistakes || 0) === 0 ? 250 : (this.mistakes === 1 ? 120 : 0);
+        const totalScore = basePts + accPts + parPts + cleanPts;
 
         const notes = requiredBars.map(b => b.note);
         this.audio.playVictoryChord(notes);
@@ -3141,6 +3259,7 @@
             setTimeout(() => this.marimba.strikeNote(n, 0.88, 'planimeter', 0.5), i * 95);
           });
         }
+        this.fx.spawnConfettiBurst(center.x, center.y, 44);
         for (const b of requiredBars) {
           this.fx.triggerBarVibration(b.id, 1.55);
           this.fx.spawnRipple(b.x, b.y, '#f6d88a', 1.8);
@@ -3149,18 +3268,33 @@
         this.fx.spawnLabel(center.x, center.y, `EXACT ${target} u²!`, '#a8f5d6', 1.35);
 
         this.ui.completeEyebrow.textContent =
-          this.levelIndex === LevelLibrary.length - 1 ? 'Grand Concerto Complete!' : 'Folio Harmonized';
+          this.level.id === 1 ? 'Tutorial Complete!' :
+          (this.levelIndex === LevelLibrary.length - 1 ? 'Grand Concerto Complete!' : 'Folio Harmonized');
         this.ui.completeTitle.textContent = this.level.title;
         this.ui.completeStars.innerHTML = [1, 2, 3].map(s =>
           s <= stars ? '<span class="star-on">★</span>' : '<span>★</span>'
         ).join('');
+        if (this.ui.completeUnlockBadge) {
+          const showUnlock = wasLockedNext && this.levelIndex < LevelLibrary.length - 1;
+          this.ui.completeUnlockBadge.classList.toggle('hidden', !showUnlock);
+          if (showUnlock && this.ui.completeUnlockText) {
+            this.ui.completeUnlockText.textContent = `FOLIO ${Config.ROMAN[this.levelIndex + 1]} UNLOCKED!`;
+          }
+        }
+        if (this.ui.statScore) this.ui.statScore.textContent = totalScore.toLocaleString();
+        if (this.ui.statScoreBreak) {
+          const parts = [`Base ${basePts}`, `Acc +${accPts}`];
+          if (parPts) parts.push(`Par +${parPts}`);
+          if (cleanPts) parts.push(`Clean +${cleanPts}`);
+          this.ui.statScoreBreak.textContent = parts.join(' · ');
+        }
         this.ui.statArea.textContent = PlanimeterEngine.formatArea(absA, this.save.unit, this.save.precision);
         if (this.ui.statAccuracy) this.ui.statAccuracy.textContent = `${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}%`;
         if (this.ui.statMistakes) this.ui.statMistakes.textContent = String(this.mistakes || 0);
         this.ui.statLen.textContent = `${PlanimeterEngine.formatLength(perim, this.save.unit, Math.min(1, this.save.precision), false)} / ${PlanimeterEngine.formatLength(this.level.parPerimeter, this.save.unit, Math.min(1, this.save.precision), false)}`;
         this.ui.statChord.textContent = notes.join(' · ');
         this.ui.btnNextLevel.textContent =
-          this.levelIndex === LevelLibrary.length - 1 ? 'Play Again' : 'Next Folio';
+          this.levelIndex === LevelLibrary.length - 1 ? 'Play Again' : `Play Folio ${Config.ROMAN[this.levelIndex + 1]} →`;
 
         this.cancelPendingWin();
         const wonLevelId = this.level.id;
@@ -3352,6 +3486,7 @@
       ui.btnPole.disabled = !lvl.poles || lvl.poles.length <= 1;
       this.syncInspector();
       this.syncMissionCard();
+      this.syncTutorial();
     }
 
     renderLevelSelectGrid() {
@@ -3359,25 +3494,27 @@
       this.ui.totalStarsBadge.textContent = `★ ${this.getTotalStars()} / ${LevelLibrary.length * 3}`;
       grid.innerHTML = LevelLibrary.map((lvl, idx) => {
         const stars = this.save.stars[lvl.id] || 0;
+        const unlocked = this.isLevelUnlocked(idx);
         const classes = ['level-tile'];
         if (stars > 0) classes.push('completed');
-        if (idx === this.levelIndex) classes.push('current');
+        if (idx === this.levelIndex && unlocked) classes.push('current');
+        if (!unlocked) classes.push('locked');
         const starHtml = [1, 2, 3].map(s =>
           `<span class="${s <= stars ? 'earned' : ''}">★</span>`
         ).join('');
         return `
-          <button class="${classes.join(' ')}" data-level-idx="${idx}">
+          <button class="${classes.join(' ')}" data-level-idx="${idx}" ${unlocked ? '' : 'disabled'}>
             <div class="level-tile-top">
               <span class="tile-num">${Config.ROMAN[idx]}</span>
-              <span class="tile-stars">${starHtml}</span>
+              ${unlocked ? `<span class="tile-stars">${starHtml}</span>` : `<span class="tile-lock">🔒</span>`}
             </div>
             <div class="tile-title">${lvl.title}</div>
-            <div class="tile-meta">Area ${lvl.targetArea} u² · ${lvl.bars.length} bar${lvl.bars.length > 1 ? 's' : ''}</div>
+            <div class="tile-meta">${unlocked ? `Area ${lvl.targetArea} u² · ${lvl.shapeType}` : `Complete Folio ${Config.ROMAN[idx - 1]}`}</div>
           </button>
         `;
       }).join('');
 
-      grid.querySelectorAll('.level-tile').forEach(btn => {
+      grid.querySelectorAll('.level-tile:not(.locked)').forEach(btn => {
         btn.addEventListener('click', () => {
           this.audio.unlock();
           this.audio.playPeg(2);
@@ -3569,6 +3706,9 @@
 
         const g = this.pointerToGrid(e.clientX, e.clientY);
         this.updateHover(g.x, g.y);
+        if (st.tutorialActive && st.tutorialStep === 1 && st.hoverPeg && st.hoverPeg.x === 4 && st.hoverPeg.y === 2) {
+          st.syncTutorial();
+        }
 
         // Freeplay custom pole placement mode
         if (st.movingPoleMode && st.mode === 'FREEPLAY') {
@@ -3689,6 +3829,9 @@
 
         const g = this.pointerToGrid(e.clientX, e.clientY);
         this.updateHover(g.x, g.y);
+        if (st.tutorialActive && st.tutorialStep === 1 && st.hoverPeg && st.hoverPeg.x === 4 && st.hoverPeg.y === 2) {
+          st.syncTutorial();
+        }
 
         // Live anchor vertex dragging (updates shape, area, angles, wheel & chimes in real time!)
         if (this.draggingVertexIdx >= 0 && (st.mode === 'PLAYING' || st.mode === 'FREEPLAY')) {
@@ -4680,7 +4823,8 @@
         // 6. Rosewood Marimba Bars (with nodal pins & damped vibration!)
         this.renderMarimbaBars(ctx, time);
 
-        // 7. Traced Loop Edges, Closing Preview Line & Live Dimension Callouts
+        // 7. Traced Loop Edges, Closing Preview Line, Live Dimensions & Level 1 Tutorial Guide
+        this.renderTutorialGuide(ctx, time);
         this.renderLoopPath(ctx, time);
         this.renderLiveMeasurements(ctx);
 
@@ -5801,6 +5945,50 @@
       }
     }
 
+    /** Guided dashed blueprint square & pulsing next-corner beacon for Level 1 tutorial */
+    renderTutorialGuide(ctx, time) {
+      const st = this.state;
+      if (st.mode !== 'PLAYING' || !st.tutorialActive || st.tutorialDismissed || st.closed) return;
+      const guide = st.tutorialGuidePath;
+      if (!guide || guide.length < 4) return;
+
+      ctx.save();
+      ctx.setLineDash([7, 7]);
+      ctx.lineDashOffset = -time * 18;
+      ctx.strokeStyle = 'rgba(114, 245, 224, 0.48)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      guide.forEach((p, i) => {
+        const w = gridToWorld(p.x, p.y);
+        if (i === 0) ctx.moveTo(w.x, w.y); else ctx.lineTo(w.x, w.y);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      guide.forEach((p, i) => {
+        const w = gridToWorld(p.x, p.y);
+        ctx.fillStyle = 'rgba(10, 26, 48, 0.72)';
+        ctx.strokeStyle = 'rgba(79, 209, 197, 0.55)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(w.x, w.y, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = 'rgba(168, 255, 240, 0.85)';
+        ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), w.x, w.y + 0.5);
+      });
+
+      const nextIdx = Math.min(st.vertices.length, guide.length - 1);
+      const tgt = st.vertices.length >= 4 ? guide[0] : guide[nextIdx];
+      const tw = gridToWorld(tgt.x, tgt.y);
+      const pulse = 1 + Math.sin(time * 5.2) * 0.22;
+      ctx.strokeStyle = st.vertices.length >= 3 ? '#ffe6a3' : '#4fd1c5';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(tw.x, tw.y, 16 * pulse, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+
     renderFX(ctx) {
       // Harmonic ripple rings
       for (const r of this.fx.ripples) {
@@ -6005,6 +6193,16 @@
         mcProgressFill: id('mc-progress-fill'),
         btnPlay: id('btn-play'),
         btnOpenLevels: id('btn-open-levels'),
+        btnUnlockAll: id('btn-unlock-all'),
+        tutorialBanner: id('tutorial-banner'),
+        tutSteps: id('tut-steps'),
+        tutTitle: id('tut-title'),
+        tutDesc: id('tut-desc'),
+        btnTutSkip: id('btn-tut-skip'),
+        completeUnlockBadge: id('complete-unlock-badge'),
+        completeUnlockText: id('complete-unlock-text'),
+        statScore: id('stat-score'),
+        statScoreBreak: id('stat-score-break'),
         btnOpenInstructions: id('btn-open-instructions'),
         btnOpenSettings: id('btn-open-settings'),
         btnOpenMarimba: id('btn-open-marimba'),
@@ -6122,6 +6320,13 @@
         u.btnMcToggle.textContent = collapsed ? '+' : '−';
       });
       click(u.btnMcChord, () => s.auditionMissionChord());
+      click(u.btnTutSkip, () => s.dismissTutorial());
+      click(u.btnUnlockAll, () => {
+        s.save.unlockedAll = true;
+        s.persistSave();
+        s.renderLevelSelectGrid();
+        this.audio.playCommandSuccess('E5');
+      });
       click(u.btnMcKeys, () => s.toggleMarimbaDrawer());
       click(u.btnMcMath, () => s.toggleInspectorDrawer());
 
@@ -6369,9 +6574,21 @@
           this.miniDragging = true;
           this.miniLastNote = hit.key.note;
           if (this.marimba.commandMode && (this.state.mode === 'PLAYING' || this.state.mode === 'FREEPLAY')) {
-            this.state.executeMarimbaCommand(hit.key.note, hit.hitRatio);
+            if (hit.key.note === 'C4' && this.state.tutorialActive && this.state.tutorialStep === 0) {
+              this.state.chordAuditioned = true;
+              this.marimba.strikeNote('C4', 0.88, 'user', hit.hitRatio);
+              this.marimba.flashKeyFeedback('C4', 'ok');
+              this.state.setDrawerFeedback('♪ C4 heard! Now move pointer to (4, 2)', 'ok');
+              this.state.syncTutorial();
+            } else {
+              this.state.executeMarimbaCommand(hit.key.note, hit.hitRatio);
+            }
           } else {
             this.marimba.strikeNote(hit.key.note, 0.85, 'user', hit.hitRatio);
+            if (hit.key.note === 'C4' && this.state.tutorialActive && this.state.tutorialStep === 0) {
+              this.state.chordAuditioned = true;
+              this.state.syncTutorial();
+            }
             this.state.setDrawerFeedback(`♪ ${hit.key.note} (${(Config.NOTES[hit.key.note] || 440).toFixed(1)} Hz)`, 'ok');
           }
           try { c.setPointerCapture(e.pointerId); } catch (_) {}
