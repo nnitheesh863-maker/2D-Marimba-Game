@@ -1994,6 +1994,13 @@
       this.lastTickUnit = 0;
       this.winTimer = null;
 
+      // Smooth mechanical boundary sweep animation state
+      this.sweepActive = false;
+      this.sweepProgress = 0;
+      this.sweepAccumArea = 0;
+      this.sweepPrevPt = null;
+      this.sweepTrail = [];
+
       // Freeplay bars copy
       this.freeplayPoles = [
         { id: 'A', x: -0.9, y: 4.0 },
@@ -2549,6 +2556,7 @@
       this.lastTickUnit = 0;
       this.cancelPendingWin();
       this.fx.reset();
+      this.stopBoundarySweep();
       if (this.onResetView) this.onResetView();
       if (this.marimba) {
         this.marimba.setTargetNotes(this.level.bars.map(b => b.note));
@@ -2582,6 +2590,7 @@
       this.activeBars = new Set();
       this.movingPoleMode = false;
       this.fx.reset();
+      this.stopBoundarySweep();
       if (this.onResetView) this.onResetView();
       if (this.marimba) {
         this.marimba.setTargetNotes([]);
@@ -2659,6 +2668,7 @@
     clearLoop() {
       if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
       this.cancelPendingWin();
+      this.stopBoundarySweep();
       this.vertices = [];
       this.closed = false;
       this.selectedVertex = -1;
@@ -2959,6 +2969,7 @@
 
       if (this.mode === 'FREEPLAY') {
         const signStr = m.signedArea >= 0 ? '+' : '−';
+        this.startBoundarySweep();
         this.fx.spawnLabel(center.x, center.y, `${signStr}${MathUtil.formatArea(absA)} u²`, '#f6d88a', 1.25);
         this.audio.playVictoryChord([...this.activeBars].map(id => {
           const b = FREEPLAY_BARS.find(x => x.id === id);
@@ -3052,12 +3063,79 @@
       return { x: sx / this.vertices.length, y: sy / this.vertices.length };
     }
 
-    /** Smoothly animates tracer tip and spinning measuring wheel */
+    startBoundarySweep() {
+      if (!this.closed || this.vertices.length < 3) return false;
+      this.sweepActive = true;
+      this.sweepProgress = 0;
+      this.sweepAccumArea = 0;
+      this.sweepPrevPt = { x: this.vertices[0].x, y: this.vertices[0].y };
+      this.sweepTrail = [{ x: this.vertices[0].x, y: this.vertices[0].y }];
+      this.ui.footerStatus.textContent = 'Sweeping mechanical planimeter around traced boundary...';
+      return true;
+    }
+
+    stopBoundarySweep() {
+      if (!this.sweepActive) return;
+      this.sweepActive = false;
+      this.sweepTrail = [];
+    }
+
+    /** Smoothly animates tracer tip, boundary sweep traversal & spinning measuring wheel */
     update(dt) {
       if (this.blockedFlash > 0) {
         this.blockedFlash = Math.max(0, this.blockedFlash - dt * 2.2);
         if (this.blockedFlash <= 0.01) this.blockedDampener = null;
       }
+
+      if (this.sweepActive && this.closed && this.vertices.length >= 3) {
+        // Compute total perimeter to glide at uniform real-world stylus velocity!
+        const n = this.vertices.length;
+        const perim = Math.max(1, MathUtil.polygonPerimeter(this.vertices, true));
+        const speed = this.save && this.save.reducedMotion ? 8.5 : 4.2; // grid units / sec
+        this.sweepProgress += (dt * speed) / perim;
+
+        if (this.sweepProgress >= 1) {
+          this.sweepProgress = 1;
+          this.sweepActive = false;
+          this.sweepTrail = [];
+          this.audio.playWheelTick(true);
+        } else {
+          // Interpolate point at exact arc-length fraction along closed polygon
+          const targetDist = this.sweepProgress * perim;
+          let acc = 0;
+          let pt = this.vertices[0];
+          for (let i = 0; i < n; i++) {
+            const a = this.vertices[i];
+            const b = this.vertices[(i + 1) % n];
+            const segLen = MathUtil.dist(a.x, a.y, b.x, b.y);
+            if (acc + segLen >= targetDist || i === n - 1) {
+              const frac = segLen > 1e-6 ? MathUtil.clamp((targetDist - acc) / segLen, 0, 1) : 0;
+              pt = { x: MathUtil.lerp(a.x, b.x, frac), y: MathUtil.lerp(a.y, b.y, frac) };
+              break;
+            }
+            acc += segLen;
+          }
+          // Accumulate true incremental Green's Theorem signed area as stylus glides!
+          if (this.sweepPrevPt) {
+            this.sweepAccumArea += 0.5 * (this.sweepPrevPt.x * pt.y - pt.x * this.sweepPrevPt.y);
+          }
+          this.sweepPrevPt = pt;
+          this.tracerGrid.x = pt.x;
+          this.tracerGrid.y = pt.y;
+          this.sweepTrail.push(pt);
+          if (this.sweepTrail.length > 26) this.sweepTrail.shift();
+
+          this.displayArea = this.sweepAccumArea;
+          this.wheelAngle = this.displayArea * 1.15;
+          const tickUnit = Math.floor(Math.abs(this.displayArea) + 0.05);
+          if (tickUnit !== this.lastTickUnit) {
+            this.audio.playWheelTick(this.displayArea >= 0);
+            this.lastTickUnit = tickUnit;
+          }
+          return;
+        }
+      }
+
       // Smoothly move tracer tip towards snapped hover peg or cursor
       const target = (this.hoverPeg && !this.movingPoleMode) ? this.hoverPeg : this.cursorGrid;
       const k = Math.min(1, dt * 18);
@@ -3339,6 +3417,9 @@
           return;
         }
 
+        // Cancel boundary sweep cleanly as soon as player interacts
+        if (st.sweepActive) st.stopBoundarySweep();
+
         if (e.button === 2) {
           st.undoVertex();
           return;
@@ -3546,6 +3627,10 @@
         }
         if (key === 'i') {
           st.toggleInspectorDrawer();
+          return;
+        }
+        if (key === 't') {
+          st.startBoundarySweep();
           return;
         }
 
@@ -5222,105 +5307,219 @@
       }
     }
 
-    /** Signature Polar Planimeter: Pole, Pole Arm, Jewel Hinge, Walnut Tracer Arm, Spinning Wheel & Magnifier Mallet */
+    /**
+     * Signature Mechanical Polar Planimeter:
+     * Knurled Brass Pole Pivot, Slotted Pole Arm + Tie Rod (L1),
+     * Counterweight Ruby-Jewel Hinge, Inlaid Tracing Arm (L2),
+     * Sliding Vernier Carriage, Spinning Spoked Measuring Wheel & Drum,
+     * and Precision Optical Magnifying Pointer Reticle
+     */
     renderPlanimeter(ctx, poleGrid, tracerGrid, L1, L2, wheelAngle, areaValue) {
       const poleW = gridToWorld(poleGrid.x, poleGrid.y);
       const targetW = gridToWorld(tracerGrid.x, tracerGrid.y);
       const L1px = L1 * Config.CELL;
       const L2px = L2 * Config.CELL;
 
-      // Choose graceful elbow bend so hinge prefers upper-left drafting posture
       const elbowSign = poleGrid.x > 6 ? 1 : -1;
       const ik = MathUtil.solveTwoBoneIK(poleW, targetW, L1px, L2px, elbowSign);
       const elbow = ik.elbow;
       const tip = ik.target;
 
+      // Subtle glowing tracer ribbon behind the pointer during animated boundary sweeps
+      const trail = this.state && this.state.sweepTrail;
+      if (trail && trail.length >= 2) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 1; i < trail.length; i++) {
+          const a = gridToWorld(trail[i - 1].x, trail[i - 1].y);
+          const b = gridToWorld(trail[i].x, trail[i].y);
+          const alpha = (i / trail.length) * 0.72;
+          ctx.strokeStyle = `rgba(114, 245, 224, ${alpha})`;
+          ctx.lineWidth = 2 + (i / trail.length) * 3.5;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Soft unified elevation shadows for mechanical linkage
       ctx.save();
-      ctx.shadowColor = 'rgba(12, 6, 3, 0.36)';
-      ctx.shadowBlur = 12;
-      ctx.shadowOffsetY = 6;
+      ctx.shadowColor = 'rgba(0, 4, 14, 0.44)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 7;
 
-      // 1. Pole Arm (Brushed Brass Beam)
-      this.drawArm(ctx, poleW, elbow, 11, '#c99b49', '#f6d88a', '#6d4c19', true);
+      // 1. Primary Connecting Rod / Pole Arm (L1) — Slotted Brushed Brass Truss + Parallel Tie-Rod
+      this.drawArm(ctx, poleW, elbow, 12, '#c99b49', '#ffe399', '#6b4917', true);
 
-      // 2. Tracer Arm (Inlaid Walnut + Brass Rail)
-      this.drawArm(ctx, elbow, tip, 12, '#69341d', '#b86c42', '#3a1a0e', false);
-
+      // 2. Tracing Arm (L2) — Inlaid Rosewood + Double Brass Rail
+      this.drawArm(ctx, elbow, tip, 13, '#723820', '#c47548', '#38180c', false);
       ctx.restore();
 
-      // 3. Measuring Wheel mounted on Tracer Arm (visibly rolls with Green's Theorem area!)
+      // 2b. Small brass counterweight stub extending behind the elbow joint
+      const armAng = Math.atan2(tip.y - elbow.y, tip.x - elbow.x);
+      ctx.save();
+      ctx.translate(elbow.x, elbow.y);
+      ctx.rotate(armAng);
+      ctx.fillStyle = '#c99b49';
+      ctx.strokeStyle = '#3d2812';
+      ctx.lineWidth = 1.1;
+      this.roundRectPath(ctx, -28, -5.5, 24, 11, 4);
+      ctx.fill();
+      ctx.stroke();
+      // Knurled counterweight cylinder cap
+      const cwG = ctx.createLinearGradient(0, -8, 0, 8);
+      cwG.addColorStop(0, '#ffe8aa');
+      cwG.addColorStop(0.5, '#c9963d');
+      cwG.addColorStop(1, '#5d3e14');
+      ctx.fillStyle = cwG;
+      this.roundRectPath(ctx, -35, -8, 12, 16, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // 3. Measuring Wheel Carriage mounted perpendicularly on Tracing Arm
       const wheelPos = {
         x: MathUtil.lerp(elbow.x, tip.x, 0.36),
         y: MathUtil.lerp(elbow.y, tip.y, 0.36)
       };
-      const armAng = Math.atan2(tip.y - elbow.y, tip.x - elbow.x);
       this.drawMeasuringWheel(ctx, wheelPos, armAng, wheelAngle, areaValue);
 
-      // 4. Weighted Brass Pole Knob
+      // 4. Weighted Knurled Brass Pole Pivot Weight (18 radial flutes + needle pin)
       ctx.save();
-      const poleGrad = ctx.createRadialGradient(poleW.x - 4, poleW.y - 4, 2, poleW.x, poleW.y, 16);
-      poleGrad.addColorStop(0, '#fff0c2');
+      ctx.translate(poleW.x, poleW.y);
+      ctx.fillStyle = '#4a3114';
+      ctx.strokeStyle = '#251708';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 17.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Radial knurling notches
+      for (let i = 0; i < 18; i++) {
+        const a = (i * Math.PI * 2) / 18;
+        ctx.strokeStyle = i % 2 === 0 ? '#f6d88a' : '#8c6220';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * 14.5, Math.sin(a) * 14.5);
+        ctx.lineTo(Math.cos(a) * 17.2, Math.sin(a) * 17.2);
+        ctx.stroke();
+      }
+      const poleGrad = ctx.createRadialGradient(-4, -4, 1.5, 0, 0, 14.5);
+      poleGrad.addColorStop(0, '#fff3cc');
       poleGrad.addColorStop(0.55, '#c99b49');
-      poleGrad.addColorStop(1, '#613f13');
+      poleGrad.addColorStop(1, '#5c3c12');
       ctx.fillStyle = poleGrad;
       ctx.beginPath();
-      ctx.arc(poleW.x, poleW.y, 15, 0, Math.PI * 2);
+      ctx.arc(0, 0, 14.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#3b240b';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#33200a';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
-      ctx.fillStyle = '#5a3a14';
+      // Center steel pivot pin
+      ctx.fillStyle = '#dce6f2';
       ctx.beginPath();
-      ctx.arc(poleW.x, poleW.y, 4, 0, Math.PI * 2);
+      ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#263448';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
       ctx.restore();
 
-      // 5. Jewel Bearing Hinge Joint
+      // 5. Horological Jewel Bearing Elbow Hinge (4 cap screws + crimson ruby)
       ctx.save();
+      ctx.translate(elbow.x, elbow.y);
       ctx.fillStyle = '#d9ae5a';
-      ctx.beginPath();
-      ctx.arc(elbow.x, elbow.y, 10, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#543816';
+      ctx.strokeStyle = '#4a3114';
       ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.stroke();
-      // Ruby bearing center
-      const ruby = ctx.createRadialGradient(elbow.x - 1.5, elbow.y - 1.5, 1, elbow.x, elbow.y, 5);
-      ruby.addColorStop(0, '#ff8f7a');
-      ruby.addColorStop(1, '#7c1a16');
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        ctx.fillStyle = '#fff0c2';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 8.2, Math.sin(a) * 8.2, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const ruby = ctx.createRadialGradient(-1.6, -1.6, 0.8, 0, 0, 5.2);
+      ruby.addColorStop(0, '#ff9f8e');
+      ruby.addColorStop(0.55, '#c92e2e');
+      ruby.addColorStop(1, '#611014');
       ctx.fillStyle = ruby;
       ctx.beginPath();
-      ctx.arc(elbow.x, elbow.y, 4.6, 0, Math.PI * 2);
+      ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#ffe29a';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
       ctx.restore();
 
-      // 6. Tracer Magnifying Lens / Precision Optical Reticle
+      // 6. Optical Magnifying Lens & Moving Stylus Pointer Reticle
       ctx.save();
+      // Subtle translucent cyan optical glass fill
       ctx.fillStyle = 'rgba(79, 209, 197, 0.14)';
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 13.5, 0, Math.PI * 2);
+      ctx.fill();
+      // Curved glass specular reflection arc
+      ctx.strokeStyle = 'rgba(220, 255, 250, 0.45)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 9.5, Math.PI * 1.12, Math.PI * 1.56);
+      ctx.stroke();
+      // Brass magnifying bezel ring
       ctx.strokeStyle = '#f2cf78';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(tip.x, tip.y, 12.5, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(tip.x, tip.y, 13.5, 0, Math.PI * 2);
       ctx.stroke();
-      // Precision crosshair reticle inside lens
-      ctx.strokeStyle = 'rgba(255, 240, 200, 0.78)';
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = 'rgba(42, 26, 10, 0.72)';
+      ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.moveTo(tip.x - 7, tip.y);
-      ctx.lineTo(tip.x + 7, tip.y);
-      ctx.moveTo(tip.x, tip.y - 7);
-      ctx.lineTo(tip.x, tip.y + 7);
+      ctx.arc(tip.x, tip.y, 15, 0, Math.PI * 2);
       ctx.stroke();
+      // Fine crosshairs + ruby stylus dot
+      ctx.strokeStyle = 'rgba(255, 240, 200, 0.8)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(tip.x - 8, tip.y); ctx.lineTo(tip.x + 8, tip.y);
+      ctx.moveTo(tip.x, tip.y - 8); ctx.lineTo(tip.x, tip.y + 8);
+      ctx.stroke();
+      ctx.fillStyle = '#4fd1c5';
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
-    drawArm(ctx, a, b, thickness, midCol, hiCol, edgeCol, withTicks) {
+    drawArm(ctx, a, b, thickness, midCol, hiCol, edgeCol, isPoleArm) {
       const len = Math.hypot(b.x - a.x, b.y - a.y);
       const ang = Math.atan2(b.y - a.y, b.x - a.x);
       ctx.save();
       ctx.translate(a.x, a.y);
       ctx.rotate(ang);
+
+      // Parallel thin stabilizer tie-rod offset slightly along the pole arm
+      if (isPoleArm && len > 60) {
+        ctx.strokeStyle = 'rgba(242, 207, 120, 0.52)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(22, thickness * 0.85);
+        ctx.lineTo(len - 22, thickness * 0.85);
+        ctx.stroke();
+        // Tiny mounting struts connecting tie-rod to beam
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(22, thickness * 0.35); ctx.lineTo(22, thickness * 0.85);
+        ctx.moveTo(len - 22, thickness * 0.35); ctx.lineTo(len - 22, thickness * 0.85);
+        ctx.stroke();
+      }
+
+      // Main chamfered arm body
       const grad = ctx.createLinearGradient(0, -thickness * 0.5, 0, thickness * 0.5);
       grad.addColorStop(0, hiCol);
       grad.addColorStop(0.5, midCol);
@@ -5328,26 +5527,39 @@
       ctx.fillStyle = grad;
       this.roundRectPath(ctx, -6, -thickness * 0.5, len + 12, thickness, thickness * 0.5);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(42, 24, 10, 0.6)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(32, 18, 8, 0.72)';
+      ctx.lineWidth = 1.1;
       ctx.stroke();
 
-      if (withTicks) {
-        ctx.strokeStyle = 'rgba(44, 28, 12, 0.35)';
+      if (isPoleArm) {
+        // Recessed weight-saving truss slot & graduated scale ticks
+        if (len > 80) {
+          ctx.fillStyle = 'rgba(18, 28, 44, 0.55)';
+          this.roundRectPath(ctx, 28, -2.2, len - 56, 4.4, 2);
+          ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(44, 28, 12, 0.42)';
         ctx.lineWidth = 1;
-        for (let t = 24; t < len - 18; t += 18) {
+        for (let t = 24; t < len - 18; t += 16) {
           ctx.beginPath();
-          ctx.moveTo(t, -thickness * 0.35);
-          ctx.lineTo(t, thickness * 0.08);
+          ctx.moveTo(t, -thickness * 0.45);
+          ctx.lineTo(t, -thickness * 0.14);
           ctx.stroke();
         }
       } else {
-        // Center brass inlay strip on walnut tracer arm
-        ctx.strokeStyle = 'rgba(246, 216, 138, 0.65)';
+        // Twin brass inlay rail + riveted collars on rosewood tracing arm
+        ctx.strokeStyle = 'rgba(246, 216, 138, 0.72)';
         ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.moveTo(14, 0);
-        ctx.lineTo(len - 16, 0);
+        ctx.moveTo(16, -2.1); ctx.lineTo(len - 18, -2.1);
+        ctx.moveTo(16, 2.1);  ctx.lineTo(len - 18, 2.1);
+        ctx.stroke();
+        // Sliding brass clamping collar near tip
+        ctx.fillStyle = '#e5be66';
+        ctx.strokeStyle = '#4a3114';
+        ctx.lineWidth = 0.9;
+        this.roundRectPath(ctx, len - 38, -thickness * 0.62, 10, thickness * 1.24, 2);
+        ctx.fill();
         ctx.stroke();
       }
       ctx.restore();
@@ -5358,52 +5570,84 @@
       ctx.translate(pos.x, pos.y);
       ctx.rotate(armAng);
 
-      // Bracket housing
-      ctx.fillStyle = '#3d2817';
-      ctx.strokeStyle = '#d4a652';
-      ctx.lineWidth = 1.5;
-      this.roundRectPath(ctx, -18, -18, 36, 36, 7);
+      // Perpendicular axle shaft & side counter drum (true polar planimeter silhouette!)
+      ctx.strokeStyle = '#c8d6e6';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -24);
+      ctx.lineTo(0, 24);
+      ctx.stroke();
+
+      // Side-mounted cylindrical vernier odometer drum (ticks roll with areaValue!)
+      ctx.fillStyle = '#182436';
+      ctx.strokeStyle = '#d9aa4c';
+      ctx.lineWidth = 1.2;
+      this.roundRectPath(ctx, -7, 15, 14, 15, 3);
+      ctx.fill();
+      ctx.stroke();
+      const drumShift = ((wheelAngle * 4) % 5 + 5) % 5;
+      ctx.strokeStyle = 'rgba(255, 224, 148, 0.72)';
+      ctx.lineWidth = 1;
+      for (let d = 0; d < 3; d++) {
+        const dy = 17 + ((d * 5 + drumShift) % 11);
+        ctx.beginPath();
+        ctx.moveTo(-5, dy);
+        ctx.lineTo(5, dy);
+        ctx.stroke();
+      }
+
+      // Main anodized carriage housing bracket
+      ctx.fillStyle = '#142238';
+      ctx.strokeStyle = '#d9aa4c';
+      ctx.lineWidth = 1.6;
+      this.roundRectPath(ctx, -19, -19, 38, 38, 8);
       ctx.fill();
       ctx.stroke();
 
-      // Rotating spoked brass vernier wheel
+      // Rotating 6-spoke knurled brass vernier integrating wheel
       ctx.save();
       ctx.rotate(wheelAngle);
-      ctx.fillStyle = '#e7c16d';
-      ctx.strokeStyle = '#5a3a14';
-      ctx.lineWidth = 1.6;
+      const wg = ctx.createRadialGradient(-2, -2, 1, 0, 0, 13.5);
+      wg.addColorStop(0, '#fff0c2');
+      wg.addColorStop(0.65, '#cfa042');
+      wg.addColorStop(1, '#6f4c16');
+      ctx.fillStyle = wg;
+      ctx.strokeStyle = '#3a240b';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.arc(0, 0, 13, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Spokes
-      ctx.strokeStyle = '#4e2f12';
+      ctx.strokeStyle = '#3e260c';
       ctx.lineWidth = 1.4;
       for (let i = 0; i < 6; i++) {
         const a = (i * Math.PI) / 3;
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
+        ctx.lineTo(Math.cos(a) * 11.8, Math.sin(a) * 11.8);
         ctx.stroke();
       }
-      // Red pointer dot showing exact roll angle
-      ctx.fillStyle = '#c84231';
+      // Ruby vernier roll-index pin
+      ctx.fillStyle = '#e03e2d';
       ctx.beginPath();
-      ctx.arc(8, 0, 2.5, 0, Math.PI * 2);
+      ctx.arc(8.6, 0, 2.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
       ctx.restore();
 
-      // Compact upright dial readout pill floating slightly above the wheel
+      // Crisp upright floating dial readout pill (uses active unit & precision!)
       if (Math.abs(areaValue) >= 0.05) {
+        const unitCode = (this.state && this.state.save && this.state.save.unit) || 'u';
+        const prec = (this.state && this.state.save && this.state.save.precision !== undefined) ? Math.min(1, this.state.save.precision) : 1;
         ctx.save();
-        const txt = `${areaValue >= 0 ? '+' : '−'}${MathUtil.formatArea(Math.abs(areaValue))}`;
-        const pillY = pos.y - 28;
-        ctx.fillStyle = areaValue >= 0 ? 'rgba(24, 92, 68, 0.92)' : 'rgba(154, 48, 30, 0.92)';
+        const txt = `${areaValue >= 0 ? '+' : '−'}${PlanimeterEngine.formatArea(Math.abs(areaValue), unitCode, prec, false)}`;
+        const tw = Math.max(48, txt.length * 7.2 + 16);
+        const pillY = pos.y - 30;
+        ctx.fillStyle = areaValue >= 0 ? 'rgba(14, 78, 64, 0.94)' : 'rgba(128, 36, 26, 0.94)';
         ctx.strokeStyle = '#f6d88a';
         ctx.lineWidth = 1.2;
-        this.roundRectPath(ctx, pos.x - 24, pillY - 10, 48, 20, 10);
+        this.roundRectPath(ctx, pos.x - tw * 0.5, pillY - 10, tw, 20, 10);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#fff8ea';
@@ -5653,6 +5897,7 @@
         inspCompact: id('insp-compact'),
         inspShoelace: id('insp-shoelace'),
         toggleShoelaceVis: id('toggle-shoelace-vis'),
+        btnSweepTrace: id('btn-sweep-trace'),
         labelProgressCount: id('label-progress-count'),
         btnResetSave: id('btn-reset-save'),
         btnHome: id('btn-home'),
@@ -5744,6 +5989,12 @@
         s.save.showShoelace = !s.save.showShoelace;
         s.persistSave();
         s.syncSettingsUI();
+      });
+      click(u.btnSweepTrace, () => {
+        if (!s.startBoundarySweep()) {
+          s.audio.playCommandError();
+          u.footerStatus.textContent = 'Close a polygon first to animate a boundary sweep.';
+        }
       });
 
       // Marimba Studio Controls
