@@ -57,24 +57,21 @@
       G5: '#a4502b'
     }),
     PALETTE: Object.freeze({
-      walnutDark: '#1c120d',
-      walnutMid: '#2e1f16',
-      vellum: '#f4e9d3',
-      vellumShade: '#e3d2b0',
-      ink: '#2d2015',
-      inkSoft: 'rgba(65, 46, 31, 0.45)',
-      brassBright: '#f6d88a',
-      brass: '#c99b49',
-      brassDeep: '#7d571d',
-      emerald: '#288565',
-      emeraldFill: 'rgba(46, 158, 118, 0.28)',
-      emeraldStroke: '#1e6e52',
-      coral: '#c8553d',
-      coralFill: 'rgba(204, 85, 61, 0.28)',
-      coralStroke: '#9c3824',
-      felt: '#3a2b29',
-      feltBorder: '#c95842',
-      danger: '#d9534f'
+      navyVoid: '#040811',
+      navyDeep: '#081427',
+      brassBright: '#ffe6a3',
+      brass: '#d9aa4c',
+      brassDeep: '#8c6422',
+      teal: '#4fd1c5',
+      emerald: '#48d5a3',
+      emeraldFill: 'rgba(64, 210, 168, 0.24)',
+      emeraldStroke: '#48d5a3',
+      coral: '#e56d57',
+      coralFill: 'rgba(229, 109, 87, 0.24)',
+      coralStroke: '#ff9682',
+      felt: '#271e27',
+      feltBorder: '#e56d57',
+      danger: '#e56d57'
     })
   });
 
@@ -441,6 +438,7 @@
       this.ctx = null;
       this.master = null;
       this.muted = false;
+      this.volume = 0.72;
       this.lastTickTime = 0;
     }
 
@@ -450,7 +448,7 @@
         if (!AC) return;
         this.ctx = new AC();
         this.master = this.ctx.createGain();
-        this.master.gain.value = this.muted ? 0 : 0.72;
+        this.master.gain.value = this.muted ? 0 : this.volume;
         this.master.connect(this.ctx.destination);
       }
       if (this.ctx.state === 'suspended') {
@@ -458,10 +456,17 @@
       }
     }
 
+    setVolume(v) {
+      this.volume = MathUtil.clamp(v, 0, 1);
+      if (this.master && this.ctx) {
+        this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
+      }
+    }
+
     setMuted(muted) {
       this.muted = !!muted;
       if (this.master && this.ctx) {
-        this.master.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.02);
+        this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
       }
     }
 
@@ -845,6 +850,7 @@
       this.barVib = new Map();
       this.shakeTime = 0;
       this.shakeMag = 0;
+      this.reducedMotion = false;
     }
 
     reset() {
@@ -854,6 +860,7 @@
       this.barVib.clear();
       this.shakeTime = 0;
       this.shakeMag = 0;
+      this.reducedMotion = false;
     }
 
     triggerBarVibration(barId, strength = 1.0) {
@@ -908,6 +915,7 @@
     }
 
     shake(mag = 6, duration = 0.22) {
+      if (this.reducedMotion) return;
       this.shakeMag = Math.max(this.shakeMag, mag);
       this.shakeTime = Math.max(this.shakeTime, duration);
     }
@@ -1000,25 +1008,101 @@
         { id: 'C', x: 12.9, y: 4.0 }
       ];
 
-      // Load persistent progress
+      // Load persistent progress & calibration settings
       this.save = this.loadSave();
+      this.resetConfirmArmed = false;
+      this.resetConfirmTimer = null;
+      this.onSettingsChanged = null;
+      this.audio.setVolume(this.save.volume);
       this.audio.setMuted(!!this.save.muted);
+      this.fx.reducedMotion = !!this.save.reducedMotion;
       this.syncMuteUI();
+      this.syncSettingsUI();
+      this.syncMenuSummary();
       this.setMode('MENU');
     }
 
     loadSave() {
+      const defaults = {
+        stars: {},
+        muted: false,
+        volume: 0.72,
+        showGuides: true,
+        gridStyle: 'standard',
+        reducedMotion: false
+      };
       try {
         const raw = localStorage.getItem(Config.SAVE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
           return {
             stars: parsed.stars || {},
-            muted: !!parsed.muted
+            muted: !!parsed.muted,
+            volume: typeof parsed.volume === 'number' ? MathUtil.clamp(parsed.volume, 0, 1) : 0.72,
+            showGuides: parsed.showGuides !== false,
+            gridStyle: ['subtle', 'standard', 'blueprint'].includes(parsed.gridStyle) ? parsed.gridStyle : 'standard',
+            reducedMotion: !!parsed.reducedMotion
           };
         }
       } catch (_) {}
-      return { stars: {}, muted: false };
+      return defaults;
+    }
+
+    getNextPlayableIndex() {
+      for (let i = 0; i < LevelLibrary.length; i++) {
+        if (!this.save.stars[LevelLibrary[i].id]) return i;
+      }
+      return 0;
+    }
+
+    syncMenuSummary() {
+      const total = this.getTotalStars();
+      const max = LevelLibrary.length * 3;
+      if (this.ui.menuStarsSummary) {
+        this.ui.menuStarsSummary.textContent = `${total} / ${max} STARS`;
+      }
+      if (this.ui.playBtnTag) {
+        const nextIdx = this.getNextPlayableIndex();
+        this.ui.playBtnTag.textContent = `Folio ${Config.ROMAN[nextIdx]}`;
+      }
+      if (this.ui.labelProgressCount) {
+        this.ui.labelProgressCount.textContent = `${total} / ${max} stars recorded`;
+      }
+    }
+
+    syncSettingsUI() {
+      const u = this.ui;
+      const on = !this.save.muted;
+      if (u.toggleAudio) {
+        u.toggleAudio.classList.toggle('is-on', on);
+        u.toggleAudio.setAttribute('aria-checked', String(on));
+      }
+      if (u.sliderVolume) {
+        const pct = Math.round(this.save.volume * 100);
+        u.sliderVolume.value = String(pct);
+        if (u.labelVolume) u.labelVolume.textContent = `${pct}%`;
+      }
+      if (u.toggleGuides) {
+        u.toggleGuides.classList.toggle('is-on', !!this.save.showGuides);
+        u.toggleGuides.setAttribute('aria-checked', String(!!this.save.showGuides));
+      }
+      if (u.toggleMotion) {
+        u.toggleMotion.classList.toggle('is-on', !!this.save.reducedMotion);
+        u.toggleMotion.setAttribute('aria-checked', String(!!this.save.reducedMotion));
+      }
+      if (u.segGrid) {
+        u.segGrid.querySelectorAll('.seg-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.grid === this.save.gridStyle);
+        });
+      }
+      this.syncMenuSummary();
+    }
+
+    resetProgress() {
+      this.save.stars = {};
+      this.persistSave();
+      this.syncMenuSummary();
+      if (this.mode === 'LEVEL_SELECT') this.renderLevelSelectGrid();
     }
 
     persistSave() {
@@ -1050,6 +1134,17 @@
       }
     }
 
+    openOverlay(targetOverlay) {
+      if (this.mode !== 'INSTRUCTIONS' && this.mode !== 'SETTINGS' && this.mode !== 'LEVEL_SELECT') {
+        this.returnMode = this.mode;
+      }
+      this.setMode(targetOverlay);
+    }
+
+    closeOverlay() {
+      this.setMode(this.returnMode || 'MENU');
+    }
+
     setMode(newMode) {
       if (newMode !== 'LEVEL_COMPLETE') {
         this.cancelPendingWin();
@@ -1058,19 +1153,34 @@
       this.mode = newMode;
 
       const s = this.ui;
-      s.hudTop.classList.toggle('hidden', newMode === 'MENU' || newMode === 'LEVEL_SELECT');
-      s.hudBottom.classList.toggle('hidden', newMode === 'MENU' || newMode === 'LEVEL_SELECT');
+      const inMenuChrome =
+        newMode === 'MENU' ||
+        newMode === 'LEVEL_SELECT' ||
+        newMode === 'INSTRUCTIONS' ||
+        newMode === 'SETTINGS';
+      const showBoardHud = newMode === 'PLAYING' || newMode === 'FREEPLAY' || newMode === 'PAUSED' || newMode === 'LEVEL_COMPLETE';
+
+      s.hudTop.classList.toggle('hidden', !showBoardHud);
+      s.hudBottom.classList.toggle('hidden', !showBoardHud);
       s.freeplayBar.classList.toggle('hidden', newMode !== 'FREEPLAY');
       s.overlayMenu.classList.toggle('hidden', newMode !== 'MENU');
       s.overlayLevels.classList.toggle('hidden', newMode !== 'LEVEL_SELECT');
+      s.overlayInstructions.classList.toggle('hidden', newMode !== 'INSTRUCTIONS');
+      s.overlaySettings.classList.toggle('hidden', newMode !== 'SETTINGS');
       s.overlayPause.classList.toggle('hidden', newMode !== 'PAUSED');
       s.overlayComplete.classList.toggle('hidden', newMode !== 'LEVEL_COMPLETE');
 
-      if (newMode === 'MENU' || newMode === 'LEVEL_SELECT') {
+      if (inMenuChrome) {
         s.hintBanner.classList.add('hidden');
+      }
+      if (newMode === 'MENU') {
+        this.syncMenuSummary();
       }
       if (newMode === 'LEVEL_SELECT') {
         this.renderLevelSelectGrid();
+      }
+      if (newMode === 'SETTINGS') {
+        this.syncSettingsUI();
       }
       this.syncHUD();
     }
@@ -1153,6 +1263,7 @@
       this.audio.setMuted(this.save.muted);
       this.persistSave();
       this.syncMuteUI();
+      this.syncSettingsUI();
     }
 
     syncMuteUI() {
@@ -1381,6 +1492,7 @@
         if (stars > prevBest) {
           this.save.stars[this.level.id] = stars;
           this.persistSave();
+          this.syncMenuSummary();
         }
 
         // Play victorious chord arpeggio!
@@ -1687,8 +1799,8 @@
         if (key === 'escape') {
           if (st.mode === 'PLAYING' || st.mode === 'FREEPLAY' || st.mode === 'PAUSED') {
             st.togglePause();
-          } else if (st.mode === 'LEVEL_SELECT') {
-            st.setMode('MENU');
+          } else if (st.mode === 'INSTRUCTIONS' || st.mode === 'SETTINGS' || st.mode === 'LEVEL_SELECT') {
+            st.closeOverlay();
           }
           return;
         }
@@ -1753,82 +1865,98 @@
       this.offsetX = 0;
       this.offsetY = 0;
 
-      // Offscreen procedural textures for 60fps rich craft look
+      // Offscreen procedural textures for 60fps rich laboratory craft look
       this.textures = {};
+      this.constellation = this.createConstellationNodes(28);
       this.buildProceduralTextures();
     }
 
+    createConstellationNodes(count) {
+      const nodes = [];
+      for (let i = 0; i < count; i++) {
+        nodes.push({
+          x: Math.random() * Config.WORLD_W,
+          y: Math.random() * Config.WORLD_H,
+          vx: (Math.random() - 0.5) * 18,
+          vy: (Math.random() - 0.5) * 14,
+          r: 1.5 + Math.random() * 2.1,
+          gold: i % 3 === 0
+        });
+      }
+      return nodes;
+    }
+
     buildProceduralTextures() {
-      // 1. Warm Parchment Drafting Mat Texture
+      const gridStyle = (this.state && this.state.save && this.state.save.gridStyle) || 'standard';
+      const gridAlpha = gridStyle === 'subtle' ? 0.08 : gridStyle === 'blueprint' ? 0.24 : 0.14;
+      const subAlpha = gridStyle === 'subtle' ? 0.0 : gridStyle === 'blueprint' ? 0.08 : 0.04;
+
+      // 1. Dark Navy Scientific Optical Plate & Drafting Frame
       const pc = document.createElement('canvas');
       pc.width = Config.WORLD_W;
       pc.height = Config.WORLD_H;
       const pctx = pc.getContext('2d');
 
-      // Subtle outer walnut table desk around drafting mat
-      const deskGrad = pctx.createRadialGradient(600, 380, 260, 600, 380, 760);
-      deskGrad.addColorStop(0, '#3e291c');
-      deskGrad.addColorStop(1, '#1a110b');
+      // Deep midnight navy laboratory backdrop
+      const deskGrad = pctx.createRadialGradient(600, 360, 140, 600, 380, 760);
+      deskGrad.addColorStop(0, '#0e203d');
+      deskGrad.addColorStop(0.58, '#071122');
+      deskGrad.addColorStop(1, '#040811');
       pctx.fillStyle = deskGrad;
       pctx.fillRect(0, 0, Config.WORLD_W, Config.WORLD_H);
 
-      // Horizontal walnut woodgrain streaks on table rim
+      // Subtle outer precision grid across table surround
       pctx.save();
-      pctx.globalAlpha = 0.08;
-      for (let i = 0; i < 65; i++) {
-        pctx.strokeStyle = i % 2 ? '#c49762' : '#0b0604';
-        pctx.lineWidth = 1 + Math.random() * 2.5;
-        pctx.beginPath();
-        const y = Math.random() * Config.WORLD_H;
-        pctx.moveTo(0, y);
-        pctx.bezierCurveTo(380, y + (Math.random() - 0.5) * 16, 820, y + (Math.random() - 0.5) * 16, 1200, y);
-        pctx.stroke();
+      pctx.strokeStyle = 'rgba(79, 209, 197, 0.04)';
+      pctx.lineWidth = 1;
+      for (let x = 0; x <= Config.WORLD_W; x += 60) {
+        pctx.beginPath(); pctx.moveTo(x, 0); pctx.lineTo(x, Config.WORLD_H); pctx.stroke();
+      }
+      for (let y = 0; y <= Config.WORLD_H; y += 60) {
+        pctx.beginPath(); pctx.moveTo(0, y); pctx.lineTo(Config.WORLD_W, y); pctx.stroke();
       }
       pctx.restore();
 
-      // Main parchment vellum mat shadow & body
+      // Main anodized dark-glass optical plate
       const matX = Config.ORIGIN_X - 42;
       const matY = Config.ORIGIN_Y - 38;
       const matW = Config.GRID_COLS * Config.CELL + 84;
       const matH = Config.GRID_ROWS * Config.CELL + 76;
 
       pctx.save();
-      pctx.shadowColor = 'rgba(0,0,0,0.58)';
-      pctx.shadowBlur = 32;
-      pctx.shadowOffsetY = 10;
+      pctx.shadowColor = 'rgba(0, 4, 14, 0.72)';
+      pctx.shadowBlur = 40;
+      pctx.shadowOffsetY = 12;
       const matGrad = pctx.createLinearGradient(matX, matY, matX + matW, matY + matH);
-      matGrad.addColorStop(0, '#f8efe0');
-      matGrad.addColorStop(0.55, '#f2e4c9');
-      matGrad.addColorStop(1, '#e7d4b1');
+      matGrad.addColorStop(0, '#0c1c36');
+      matGrad.addColorStop(0.5, '#091529');
+      matGrad.addColorStop(1, '#061020');
       pctx.fillStyle = matGrad;
-      this.roundRectPath(pctx, matX, matY, matW, matH, 16);
+      this.roundRectPath(pctx, matX, matY, matW, matH, 18);
       pctx.fill();
       pctx.restore();
 
-      // Subtle paper fiber speckles
+      // Soft inner top sheen on glass plate
       pctx.save();
-      pctx.globalAlpha = 0.045;
-      for (let i = 0; i < 900; i++) {
-        pctx.fillStyle = i % 3 === 0 ? '#8c693e' : '#5e4326';
-        pctx.fillRect(
-          matX + Math.random() * matW,
-          matY + Math.random() * matH,
-          1.5, 1.5
-        );
-      }
+      const sheen = pctx.createLinearGradient(matX, matY, matX, matY + 120);
+      sheen.addColorStop(0, 'rgba(130, 178, 240, 0.08)');
+      sheen.addColorStop(1, 'rgba(130, 178, 240, 0)');
+      pctx.fillStyle = sheen;
+      this.roundRectPath(pctx, matX, matY, matW, matH, 18);
+      pctx.fill();
       pctx.restore();
 
-      // Brass double hairline drafting border
-      pctx.strokeStyle = '#9c7132';
-      pctx.lineWidth = 2.5;
-      this.roundRectPath(pctx, matX + 5, matY + 5, matW - 10, matH - 10, 13);
+      // Brushed gold double hairline optical frame
+      pctx.strokeStyle = 'rgba(228, 185, 92, 0.56)';
+      pctx.lineWidth = 2;
+      this.roundRectPath(pctx, matX + 4, matY + 4, matW - 8, matH - 8, 15);
       pctx.stroke();
-      pctx.strokeStyle = 'rgba(125, 87, 29, 0.45)';
+      pctx.strokeStyle = 'rgba(79, 209, 197, 0.2)';
       pctx.lineWidth = 1;
-      this.roundRectPath(pctx, matX + 11, matY + 11, matW - 22, matH - 22, 10);
+      this.roundRectPath(pctx, matX + 11, matY + 11, matW - 22, matH - 22, 11);
       pctx.stroke();
 
-      // Four decorative brass corner rivets
+      // Precision brass corner registration rivets
       const corners = [
         [matX + 20, matY + 20],
         [matX + matW - 20, matY + 20],
@@ -1836,41 +1964,56 @@
         [matX + 20, matY + matH - 20]
       ];
       for (const [cx, cy] of corners) {
-        pctx.fillStyle = '#c99b49';
+        pctx.fillStyle = '#d9aa4c';
         pctx.beginPath();
-        pctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+        pctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
         pctx.fill();
-        pctx.fillStyle = '#ffe5a3';
+        pctx.fillStyle = '#fff0c2';
         pctx.beginPath();
-        pctx.arc(cx - 1.2, cy - 1.2, 1.5, 0, Math.PI * 2);
+        pctx.arc(cx - 1.1, cy - 1.1, 1.4, 0, Math.PI * 2);
         pctx.fill();
       }
 
-      // Faint vintage compass rose watermark in center
+      // Precision compass rose / metrology reticle watermark
       const cx0 = Config.ORIGIN_X + Config.GRID_COLS * Config.CELL * 0.5;
       const cy0 = Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL * 0.5;
       pctx.save();
       pctx.translate(cx0, cy0);
-      pctx.strokeStyle = 'rgba(130, 96, 52, 0.09)';
-      pctx.lineWidth = 1.4;
-      pctx.beginPath();
-      pctx.arc(0, 0, 185, 0, Math.PI * 2);
-      pctx.stroke();
-      pctx.beginPath();
-      pctx.arc(0, 0, 174, 0, Math.PI * 2);
-      pctx.stroke();
-      for (let i = 0; i < 16; i++) {
-        const ang = (i * Math.PI) / 8;
-        const rIn = i % 2 === 0 ? 155 : 165;
+      pctx.strokeStyle = 'rgba(228, 185, 92, 0.08)';
+      pctx.lineWidth = 1.2;
+      pctx.beginPath(); pctx.arc(0, 0, 196, 0, Math.PI * 2); pctx.stroke();
+      pctx.strokeStyle = 'rgba(79, 209, 197, 0.07)';
+      pctx.beginPath(); pctx.arc(0, 0, 148, 0, Math.PI * 2); pctx.stroke();
+      pctx.strokeStyle = 'rgba(228, 185, 92, 0.1)';
+      for (let i = 0; i < 36; i++) {
+        const ang = (i * Math.PI) / 18;
+        const rIn = i % 3 === 0 ? 182 : 189;
         pctx.beginPath();
         pctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
-        pctx.lineTo(Math.cos(ang) * 185, Math.sin(ang) * 185);
+        pctx.lineTo(Math.cos(ang) * 196, Math.sin(ang) * 196);
         pctx.stroke();
       }
       pctx.restore();
 
-      // Engraved drafting gridlines & axis ruler ticks
-      pctx.strokeStyle = 'rgba(115, 84, 48, 0.14)';
+      // Fine sub-gridlines (quarter/half cell divisions)
+      if (subAlpha > 0) {
+        pctx.strokeStyle = `rgba(79, 209, 197, ${subAlpha})`;
+        pctx.lineWidth = 0.8;
+        const half = Config.CELL * 0.5;
+        for (let c = 0; c < Config.GRID_COLS; c++) {
+          const x = Config.ORIGIN_X + c * Config.CELL + half;
+          pctx.beginPath(); pctx.moveTo(x, Config.ORIGIN_Y); pctx.lineTo(x, Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL); pctx.stroke();
+        }
+        for (let r = 0; r < Config.GRID_ROWS; r++) {
+          const y = Config.ORIGIN_Y + r * Config.CELL + half;
+          pctx.beginPath(); pctx.moveTo(Config.ORIGIN_X, y); pctx.lineTo(Config.ORIGIN_X + Config.GRID_COLS * Config.CELL, y); pctx.stroke();
+        }
+      }
+
+      // Primary coordinate gridlines
+      pctx.strokeStyle = gridStyle === 'blueprint'
+        ? `rgba(79, 209, 197, ${gridAlpha})`
+        : `rgba(228, 185, 92, ${gridAlpha})`;
       pctx.lineWidth = 1;
       for (let c = 0; c <= Config.GRID_COLS; c++) {
         const x = Config.ORIGIN_X + c * Config.CELL;
@@ -1887,8 +2030,8 @@
         pctx.stroke();
       }
 
-      // Ruler numbers along top & left margins
-      pctx.fillStyle = 'rgba(92, 66, 38, 0.52)';
+      // Axis coordinate numerals along top & left plate margins
+      pctx.fillStyle = 'rgba(228, 185, 92, 0.62)';
       pctx.font = '600 10.5px ui-monospace, Consolas, monospace';
       pctx.textAlign = 'center';
       pctx.textBaseline = 'middle';
@@ -1906,10 +2049,10 @@
       hc.width = 16;
       hc.height = 16;
       const hctx = hc.getContext('2d');
-      hctx.fillStyle = 'rgba(204, 85, 61, 0.22)';
+      hctx.fillStyle = 'rgba(229, 109, 87, 0.18)';
       hctx.fillRect(0, 0, 16, 16);
-      hctx.strokeStyle = 'rgba(182, 62, 40, 0.45)';
-      hctx.lineWidth = 2;
+      hctx.strokeStyle = 'rgba(255, 138, 114, 0.48)';
+      hctx.lineWidth = 1.8;
       hctx.beginPath();
       hctx.moveTo(-4, 16);
       hctx.lineTo(16, -4);
@@ -1918,14 +2061,14 @@
       hctx.stroke();
       this.textures.coralHatch = this.ctx.createPattern(hc, 'repeat');
 
-      // 3. Dead-zone delicate brass crosshatch
+      // 3. Dead-zone crimson-gold crosshatch
       const dc = document.createElement('canvas');
       dc.width = 14;
       dc.height = 14;
       const dctx = dc.getContext('2d');
-      dctx.fillStyle = 'rgba(140, 56, 38, 0.08)';
+      dctx.fillStyle = 'rgba(229, 109, 87, 0.08)';
       dctx.fillRect(0, 0, 14, 14);
-      dctx.strokeStyle = 'rgba(140, 56, 38, 0.24)';
+      dctx.strokeStyle = 'rgba(229, 109, 87, 0.28)';
       dctx.lineWidth = 1;
       dctx.beginPath();
       dctx.moveTo(0, 14);
@@ -1974,13 +2117,14 @@
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-      // Ambient dark walnut fill outside letterbox
+      // Ambient midnight navy laboratory backdrop outside letterbox
       const bg = ctx.createRadialGradient(
-        this.viewW * 0.5, this.viewH * 0.45, 80,
-        this.viewW * 0.5, this.viewH * 0.5, Math.max(this.viewW, this.viewH) * 0.72
+        this.viewW * 0.5, this.viewH * 0.42, 60,
+        this.viewW * 0.5, this.viewH * 0.5, Math.max(this.viewW, this.viewH) * 0.78
       );
-      bg.addColorStop(0, '#362318');
-      bg.addColorStop(1, '#120b07');
+      bg.addColorStop(0, '#0d1f3c');
+      bg.addColorStop(0.6, '#060e1d');
+      bg.addColorStop(1, '#03060e');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, this.viewW, this.viewH);
 
@@ -1988,16 +2132,22 @@
       ctx.translate(this.offsetX + shake.x * this.scale, this.offsetY + shake.y * this.scale);
       ctx.scale(this.scale, this.scale);
 
-      // 1. Cached Drafting Board & Table Surface
-      ctx.drawImage(this.textures.board, 0, 0);
-
-      const isMenuBg = this.state.mode === 'MENU' || this.state.mode === 'LEVEL_SELECT';
+      const isMenuBg =
+        this.state.mode === 'MENU' ||
+        this.state.mode === 'LEVEL_SELECT' ||
+        this.state.mode === 'INSTRUCTIONS' ||
+        this.state.mode === 'SETTINGS';
 
       if (isMenuBg && ambientDemo) {
         this.renderAmbientDemo(ctx, time, ambientDemo);
       } else {
-        // 2. Planimeter Reachability Annulus & Inner Dead Zone
-        this.renderReachability(ctx, time);
+        // 1. Cached Dark-Navy Optical Plate
+        ctx.drawImage(this.textures.board, 0, 0);
+
+        // 2. Planimeter Reachability Annulus & Inner Dead Zone (respects Settings toggle)
+        if (this.state.save.showGuides !== false) {
+          this.renderReachability(ctx, time);
+        }
 
         // 3. Felt Dampener Obstacles
         this.renderDampeners(ctx);
@@ -2039,32 +2189,143 @@
     }
 
     renderAmbientDemo(ctx, time, demo) {
-      // Gentle living figure-8 rosewood marimba backdrop on Menu!
-      const bars = LevelLibrary[8].bars;
-      this.renderReachabilityCustom(ctx, demo.pole, demo.L1, demo.L2);
-      for (const b of bars) {
-        this.drawMarimbaBar(ctx, b, true, Math.sin(time * 2 + b.x) * 0.25 + 0.35, 0, time);
+      const calm = !!this.state.save.reducedMotion;
+      const t = calm ? time * 0.18 : time;
+
+      // Full-frame subtle scientific blueprint coordinate field
+      ctx.save();
+      const grad = ctx.createRadialGradient(600, 360, 80, 600, 380, 740);
+      grad.addColorStop(0, '#0f2344');
+      grad.addColorStop(0.55, '#071224');
+      grad.addColorStop(1, '#040914');
+      ctx.fillStyle = grad;
+      ctx.fillRect(-200, -160, Config.WORLD_W + 400, Config.WORLD_H + 320);
+
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.06)';
+      ctx.lineWidth = 1;
+      for (let x = -120; x <= Config.WORLD_W + 120; x += 60) {
+        ctx.beginPath(); ctx.moveTo(x, -120); ctx.lineTo(x, Config.WORLD_H + 120); ctx.stroke();
       }
-      // Subtle translucent figure-8 bowtie
+      for (let y = -120; y <= Config.WORLD_H + 120; y += 60) {
+        ctx.beginPath(); ctx.moveTo(-120, y); ctx.lineTo(Config.WORLD_W + 120, y); ctx.stroke();
+      }
+      ctx.restore();
+
+      // Rotating concentric golden & teal metrology rings + vernier degree ticks
+      ctx.save();
+      ctx.translate(600, 380);
+
+      // Outer golden compass ring
+      ctx.save();
+      ctx.rotate(t * 0.06);
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.2)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([12, 10]);
+      ctx.beginPath(); ctx.arc(0, 0, 355, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i = 0; i < 72; i++) {
+        const ang = (i * Math.PI) / 36;
+        const rIn = i % 6 === 0 ? 336 : 346;
+        ctx.strokeStyle = i % 6 === 0 ? 'rgba(255, 224, 148, 0.34)' : 'rgba(228, 185, 92, 0.14)';
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
+        ctx.lineTo(Math.cos(ang) * 355, Math.sin(ang) * 355);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Counter-rotating teal harmonic ring
+      ctx.save();
+      ctx.rotate(-t * 0.09);
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.18)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(0, 0, 268, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([4, 12]);
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.16)';
+      ctx.beginPath(); ctx.arc(0, 0, 220, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Subtle Lissajous acoustic resonance curve
+      ctx.beginPath();
+      for (let i = 0; i <= 220; i++) {
+        const u = (i / 220) * Math.PI * 2;
+        const x = Math.sin(u * 2 + t * 0.25) * 460;
+        const y = Math.sin(u * 3 + t * 0.18) * 190;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.16)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      for (let i = 0; i <= 180; i++) {
+        const u = (i / 180) * Math.PI * 2;
+        const x = Math.sin(u * 3 - t * 0.14) * 320;
+        const y = Math.sin(u * 2 + t * 0.22) * 260;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(242, 207, 120, 0.11)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+
+      // Drifting geometric constellation vectors
+      const nodes = this.constellation;
+      const spd = calm ? 0.004 : 0.014;
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        n.x += n.vx * spd;
+        n.y += n.vy * spd;
+        if (n.x < 0) n.x += Config.WORLD_W;
+        if (n.x > Config.WORLD_W) n.x -= Config.WORLD_W;
+        if (n.y < 0) n.y += Config.WORLD_H;
+        if (n.y > Config.WORLD_H) n.y -= Config.WORLD_H;
+      }
+      ctx.save();
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          const d = Math.hypot(b.x - a.x, b.y - a.y);
+          if (d < 165) {
+            const alpha = (1 - d / 165) * 0.16;
+            ctx.strokeStyle = a.gold ? `rgba(228, 185, 92, ${alpha})` : `rgba(79, 209, 197, ${alpha})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          }
+        }
+        ctx.fillStyle = a.gold ? 'rgba(255, 224, 148, 0.45)' : 'rgba(79, 209, 197, 0.38)';
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Subtle animated figure-8 bowtie & planimeter mechanism in deep background
+      ctx.save();
+      ctx.globalAlpha = 0.56;
       const pts = demo.path;
       const lobes = MathUtil.extractSignedLobes(pts);
       for (const lobe of lobes) {
         if (lobe.points.length < 3) continue;
-        ctx.save();
         ctx.beginPath();
         lobe.points.forEach((p, idx) => {
           const w = gridToWorld(p.x, p.y);
           if (idx === 0) ctx.moveTo(w.x, w.y); else ctx.lineTo(w.x, w.y);
         });
         ctx.closePath();
-        ctx.fillStyle = lobe.area >= 0 ? 'rgba(46, 158, 118, 0.24)' : this.textures.coralHatch;
+        ctx.fillStyle = lobe.area >= 0 ? 'rgba(64, 210, 168, 0.14)' : this.textures.coralHatch;
         ctx.fill();
-        ctx.strokeStyle = lobe.area >= 0 ? '#1e6e52' : '#9c3824';
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = lobe.area >= 0 ? 'rgba(79, 209, 197, 0.48)' : 'rgba(229, 109, 87, 0.45)';
+        ctx.lineWidth = 2.2;
         ctx.stroke();
-        ctx.restore();
       }
       this.renderPlanimeter(ctx, demo.pole, demo.tracer, demo.L1, demo.L2, demo.wheelAngle, demo.area);
+      ctx.restore();
     }
 
     renderReachability(ctx, time) {
@@ -2089,12 +2350,12 @@
       ctx.beginPath();
       ctx.rect(matX - 10, matY - 10, matW + 20, matH + 20);
       ctx.arc(pw.x, pw.y, rOut, 0, Math.PI * 2, true);
-      ctx.fillStyle = 'rgba(72, 46, 26, 0.14)';
+      ctx.fillStyle = 'rgba(2, 6, 16, 0.42)';
       ctx.fill();
 
       // Dashed outer brass reach circle
       ctx.setLineDash([8, 7]);
-      ctx.strokeStyle = 'rgba(162, 114, 42, 0.5)';
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.56)';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(pw.x, pw.y, rOut, 0, Math.PI * 2);
@@ -2108,12 +2369,12 @@
         ctx.fillStyle = this.textures.deadZoneHatch;
         ctx.fill();
         ctx.setLineDash([6, 6]);
-        ctx.strokeStyle = 'rgba(168, 56, 38, 0.52)';
+        ctx.strokeStyle = 'rgba(229, 109, 87, 0.68)';
         ctx.lineWidth = 1.8;
         ctx.stroke();
         // Subtle "DEAD ZONE" label
         ctx.setLineDash([]);
-        ctx.fillStyle = 'rgba(148, 48, 32, 0.6)';
+        ctx.fillStyle = 'rgba(255, 164, 146, 0.8)';
         ctx.font = '700 10px ui-monospace, Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.fillText('DEAD ZONE', pw.x, pw.y + rIn * 0.62);
@@ -2237,21 +2498,21 @@
           }
 
           ctx.beginPath();
-          ctx.arc(w.x, w.y, isHover ? 6.5 : inPath ? 5.2 : 3.2, 0, Math.PI * 2);
+          ctx.arc(w.x, w.y, isHover ? 6.8 : inPath ? 5.2 : 3.2, 0, Math.PI * 2);
           if (!reach.ok) {
-            ctx.fillStyle = 'rgba(130, 88, 68, 0.28)';
+            ctx.fillStyle = 'rgba(130, 148, 178, 0.2)';
           } else if (isHover) {
-            ctx.fillStyle = st.hoverStatus.ok ? '#2c8a6a' : '#d9534f';
+            ctx.fillStyle = st.hoverStatus.ok ? '#4fd1c5' : '#e56d57';
           } else if (inPath) {
-            ctx.fillStyle = '#c99b49';
+            ctx.fillStyle = '#f2cf78';
           } else {
-            ctx.fillStyle = 'rgba(116, 82, 42, 0.55)';
+            ctx.fillStyle = 'rgba(228, 185, 92, 0.42)';
           }
           ctx.fill();
 
           if (isHover || inPath) {
-            ctx.strokeStyle = '#fff5dd';
-            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = '#081427';
+            ctx.lineWidth = 1.8;
             ctx.stroke();
           }
         }
@@ -2457,7 +2718,7 @@
         const b = gridToWorld(start.x, start.y);
         ctx.save();
         ctx.setLineDash([4, 6]);
-        ctx.strokeStyle = 'rgba(110, 82, 46, 0.4)';
+        ctx.strokeStyle = 'rgba(228, 185, 92, 0.36)';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -2596,17 +2857,17 @@
       ctx.fill();
       ctx.restore();
 
-      // 6. Tracer Magnifying Lens / Felt Mallet Tip
+      // 6. Tracer Magnifying Lens / Precision Optical Reticle
       ctx.save();
-      ctx.fillStyle = 'rgba(245, 250, 240, 0.28)';
-      ctx.strokeStyle = '#c99b49';
-      ctx.lineWidth = 3.2;
+      ctx.fillStyle = 'rgba(79, 209, 197, 0.14)';
+      ctx.strokeStyle = '#f2cf78';
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(tip.x, tip.y, 12.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       // Precision crosshair reticle inside lens
-      ctx.strokeStyle = 'rgba(42, 30, 18, 0.65)';
+      ctx.strokeStyle = 'rgba(255, 240, 200, 0.78)';
       ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(tip.x - 7, tip.y);
@@ -2761,13 +3022,13 @@
 
       const w = gridToWorld(st.hoverPeg.x, st.hoverPeg.y);
       let text = '';
-      let bg = 'rgba(32, 22, 14, 0.88)';
-      let fg = '#f6d88a';
+      let bg = 'rgba(8, 20, 40, 0.9)';
+      let fg = '#ffe6a3';
 
       if (!st.hoverStatus.ok) {
         text = st.hoverStatus.reason;
-        bg = 'rgba(130, 34, 24, 0.94)';
-        fg = '#ffe3dc';
+        bg = 'rgba(116, 28, 28, 0.94)';
+        fg = '#ffe0d8';
       } else {
         const proj = st.getProjectedMetrics();
         if (proj) {
@@ -2776,8 +3037,8 @@
             const prefix = proj.isClosing ? 'Close: ' : '';
             text = `${prefix}${MathUtil.formatArea(proj.absArea)} / ${st.level.targetArea} u²`;
             if (exact) {
-              bg = 'rgba(24, 96, 70, 0.94)';
-              fg = '#c4ffdf';
+              bg = 'rgba(14, 72, 62, 0.94)';
+              fg = '#a6ffe0';
             }
           } else {
             text = `${proj.signedArea >= 0 ? '+' : '−'}${MathUtil.formatArea(proj.absArea)} u²`;
@@ -2866,8 +3127,12 @@
         btnFpClear: id('btn-fp-clear'),
         overlayMenu: id('overlay-menu'),
         overlayLevels: id('overlay-levels'),
+        overlayInstructions: id('overlay-instructions'),
+        overlaySettings: id('overlay-settings'),
         overlayPause: id('overlay-pause'),
         overlayComplete: id('overlay-complete'),
+        menuStarsSummary: id('menu-stars-summary'),
+        playBtnTag: id('play-btn-tag'),
         levelsGrid: id('levels-grid'),
         totalStarsBadge: id('total-stars-badge'),
         completeEyebrow: id('complete-eyebrow'),
@@ -2878,11 +3143,28 @@
         statChord: id('stat-chord'),
         btnPlay: id('btn-play'),
         btnOpenLevels: id('btn-open-levels'),
+        btnOpenInstructions: id('btn-open-instructions'),
+        btnOpenSettings: id('btn-open-settings'),
         btnFreeplay: id('btn-freeplay'),
         btnLevelsBack: id('btn-levels-back'),
+        btnInstructionsBack: id('btn-instructions-back'),
+        btnInstructionsPlay: id('btn-instructions-play'),
+        btnSettingsBack: id('btn-settings-back'),
+        btnSettingsDone: id('btn-settings-done'),
+        toggleAudio: id('toggle-audio'),
+        sliderVolume: id('slider-volume'),
+        labelVolume: id('label-volume'),
+        btnTestChime: id('btn-test-chime'),
+        toggleGuides: id('toggle-guides'),
+        segGrid: id('seg-grid'),
+        toggleMotion: id('toggle-motion'),
+        labelProgressCount: id('label-progress-count'),
+        btnResetSave: id('btn-reset-save'),
         btnHome: id('btn-home'),
         btnLevelsHud: id('btn-levels-hud'),
         btnHint: id('btn-hint'),
+        btnHudHelp: id('btn-hud-help'),
+        btnHudSettings: id('btn-hud-settings'),
         btnCloseHint: id('btn-close-hint'),
         btnUndo: id('btn-undo'),
         btnClear: id('btn-clear'),
@@ -2894,6 +3176,7 @@
         btnResume: id('btn-resume'),
         btnPauseRestart: id('btn-pause-restart'),
         btnPauseLevels: id('btn-pause-levels'),
+        btnPauseSettings: id('btn-pause-settings'),
         btnPauseMenu: id('btn-pause-menu'),
         btnNextLevel: id('btn-next-level'),
         btnCompleteRetry: id('btn-complete-retry'),
@@ -2909,16 +3192,87 @@
         fn();
       });
 
-      // Menu
-      click(u.btnPlay, () => s.startLevel(0));
-      click(u.btnOpenLevels, () => s.setMode('LEVEL_SELECT'));
+      // Main Menu
+      click(u.btnPlay, () => s.startLevel(s.getNextPlayableIndex()));
+      click(u.btnOpenLevels, () => s.openOverlay('LEVEL_SELECT'));
+      click(u.btnOpenInstructions, () => s.openOverlay('INSTRUCTIONS'));
+      click(u.btnOpenSettings, () => s.openOverlay('SETTINGS'));
       click(u.btnFreeplay, () => s.startFreeplay());
-      click(u.btnLevelsBack, () => s.setMode(s.prevMode === 'PAUSED' ? 'PAUSED' : 'MENU'));
+      click(u.btnLevelsBack, () => s.closeOverlay());
+
+      // Instructions & Settings Overlays
+      click(u.btnInstructionsBack, () => s.closeOverlay());
+      click(u.btnInstructionsPlay, () => s.startLevel(s.getNextPlayableIndex()));
+      click(u.btnSettingsBack, () => s.closeOverlay());
+      click(u.btnSettingsDone, () => s.closeOverlay());
+
+      // Settings Controls
+      click(u.toggleAudio, () => s.toggleMute());
+      u.sliderVolume.addEventListener('input', () => {
+        const v = MathUtil.clamp(parseInt(u.sliderVolume.value, 10) / 100, 0, 1);
+        s.save.volume = v;
+        if (v > 0 && s.save.muted) {
+          s.save.muted = false;
+          this.audio.setMuted(false);
+          s.syncMuteUI();
+        }
+        this.audio.setVolume(v);
+        s.persistSave();
+        u.labelVolume.textContent = `${Math.round(v * 100)}%`;
+        s.syncSettingsUI();
+      });
+      click(u.btnTestChime, () => {
+        this.audio.playNote('C4', 0.48, 0);
+        this.audio.playNote('E4', 0.44, 0.08);
+        this.audio.playNote('G4', 0.42, 0.16);
+      });
+      click(u.toggleGuides, () => {
+        s.save.showGuides = !s.save.showGuides;
+        s.persistSave();
+        s.syncSettingsUI();
+      });
+      click(u.toggleMotion, () => {
+        s.save.reducedMotion = !s.save.reducedMotion;
+        this.fx.reducedMotion = s.save.reducedMotion;
+        s.persistSave();
+        s.syncSettingsUI();
+      });
+      u.segGrid.querySelectorAll('.seg-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          this.audio.unlock();
+          s.save.gridStyle = btn.dataset.grid;
+          s.persistSave();
+          this.renderer.buildProceduralTextures();
+          s.syncSettingsUI();
+        });
+      });
+      click(u.btnResetSave, () => {
+        if (!s.resetConfirmArmed) {
+          s.resetConfirmArmed = true;
+          u.btnResetSave.textContent = 'Confirm Reset';
+          u.btnResetSave.classList.add('confirming');
+          clearTimeout(s.resetConfirmTimer);
+          s.resetConfirmTimer = setTimeout(() => {
+            s.resetConfirmArmed = false;
+            u.btnResetSave.textContent = 'Reset Data';
+            u.btnResetSave.classList.remove('confirming');
+          }, 3000);
+        } else {
+          clearTimeout(s.resetConfirmTimer);
+          s.resetConfirmArmed = false;
+          u.btnResetSave.textContent = 'Reset Data';
+          u.btnResetSave.classList.remove('confirming');
+          s.resetProgress();
+          this.audio.playPoleClack();
+        }
+      });
 
       // HUD
       click(u.btnHome, () => s.setMode('MENU'));
-      click(u.btnLevelsHud, () => s.setMode('LEVEL_SELECT'));
+      click(u.btnLevelsHud, () => s.openOverlay('LEVEL_SELECT'));
       click(u.btnHint, () => s.toggleHint());
+      click(u.btnHudHelp, () => s.openOverlay('INSTRUCTIONS'));
+      click(u.btnHudSettings, () => s.openOverlay('SETTINGS'));
       click(u.btnCloseHint, () => {
         u.hintBanner.classList.add('hidden');
         u.btnHint.classList.remove('active');
@@ -2935,7 +3289,8 @@
         if (s.resumeTarget === 'FREEPLAY') s.startFreeplay();
         else s.startLevel(s.levelIndex);
       });
-      click(u.btnPauseLevels, () => s.setMode('LEVEL_SELECT'));
+      click(u.btnPauseLevels, () => s.openOverlay('LEVEL_SELECT'));
+      click(u.btnPauseSettings, () => s.openOverlay('SETTINGS'));
       click(u.btnPauseMenu, () => s.setMode('MENU'));
 
       // Level Complete
@@ -3007,7 +3362,12 @@
         this.fx.update(dt);
       }
 
-      const ambient = (this.state.mode === 'MENU' || this.state.mode === 'LEVEL_SELECT')
+      const ambient = (
+        this.state.mode === 'MENU' ||
+        this.state.mode === 'LEVEL_SELECT' ||
+        this.state.mode === 'INSTRUCTIONS' ||
+        this.state.mode === 'SETTINGS'
+      )
         ? this.computeAmbientDemo()
         : null;
       this.renderer.render(this.elapsed, ambient);

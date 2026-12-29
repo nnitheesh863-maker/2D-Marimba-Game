@@ -3,18 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Marimba Planimeter</title>
+  <title>Marimba Planimeter — Acoustic Geometry Laboratory</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Top HUD Bar (shown during gameplay / freeplay) -->
-    <header id="hud-top" class="hud-bar hidden" aria-label="Game HUD">
+    <!-- Top Frosted Glass Telemetry HUD (shown during gameplay / freeplay) -->
+    <header id="hud-top" class="hud-bar hidden" aria-label="Laboratory HUD">
       <div class="hud-group hud-left">
         <button id="btn-home" class="icon-btn" title="Main Menu" aria-label="Main Menu">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
         </button>
-        <button id="btn-levels-hud" class="pill-btn" title="Choose Level">
+        <button id="btn-levels-hud" class="brand-pill" title="Level Selection">
+          <span class="brand-mini-mark" aria-hidden="true"></span>
           <span id="hud-level-num" class="level-num">I</span>
           <span id="hud-level-name" class="level-name">First Resonance</span>
         </button>
@@ -31,7 +32,7 @@
           </span>
         </div>
         <div id="gauge-len" class="gauge">
-          <span class="gauge-label">LEN</span>
+          <span class="gauge-label">PERIM</span>
           <span class="gauge-value">
             <strong id="hud-len-val">0</strong>
             <span class="gauge-sep">/</span>
@@ -42,39 +43,46 @@
       </div>
 
       <div class="hud-group hud-right">
-        <button id="btn-hint" class="icon-btn" title="Toggle Hint (H)" aria-label="Toggle Hint">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4"/><circle cx="12" cy="17.5" r=".6" fill="currentColor"/></svg>
+        <button id="btn-hint" class="icon-btn" title="Toggle Folio Hint (H)" aria-label="Toggle Hint">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4"/><circle cx="12" cy="17.5" r=".7" fill="currentColor"/></svg>
+        </button>
+        <button id="btn-hud-help" class="icon-btn" title="Instructions" aria-label="Instructions">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
         </button>
         <button id="btn-undo" class="icon-btn" title="Undo Vertex (Z / Right-Click)" aria-label="Undo">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h11a5 5 0 1 1 0 10h-3"/><path d="m7 6-4 4 4 4"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h11a5 5 0 1 1 0 10h-3"/><path d="m7 6-4 4 4 4"/></svg>
         </button>
         <button id="btn-clear" class="icon-btn" title="Clear Loop (R)" aria-label="Clear Loop">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
         </button>
         <button id="btn-pole" class="icon-btn" title="Switch Pole Socket (P)" aria-label="Switch Pole">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V21"/><path d="M7 19h10"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V21"/><path d="M7 19h10"/></svg>
         </button>
         <button id="btn-mute" class="icon-btn" title="Toggle Audio (M)" aria-label="Toggle Audio">
-          <svg id="icon-sound-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.2a9.5 9.5 0 0 1 0 13.6"/></svg>
-          <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
+          <svg id="icon-sound-on" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.2a9.5 9.5 0 0 1 0 13.6"/></svg>
+          <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
+        </button>
+        <button id="btn-hud-settings" class="icon-btn" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
         <button id="btn-pause" class="icon-btn" title="Pause (Esc)" aria-label="Pause">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
         </button>
       </div>
     </header>
 
-    <!-- Main Responsive Canvas Container -->
+    <!-- Main Responsive Canvas Stage -->
     <main id="canvas-stage" class="canvas-stage">
-      <canvas id="game-canvas" aria-label="Marimba Planimeter Drafting Board"></canvas>
+      <canvas id="game-canvas" aria-label="Marimba Planimeter Acoustic Geometry Canvas"></canvas>
 
-      <!-- Subtle floating hint / status banner -->
+      <!-- Subtle floating hint banner -->
       <div id="hint-banner" class="hint-banner hidden" role="status">
+        <span class="hint-badge">FOLIO NOTE</span>
         <span id="hint-text"></span>
         <button id="btn-close-hint" class="hint-close" aria-label="Close hint">&times;</button>
       </div>
 
-      <!-- Freeplay bottom controls strip -->
+      <!-- Freeplay Lab Control Dock -->
       <div id="freeplay-bar" class="freeplay-bar hidden">
         <label class="slider-control">
           <span>Pole Arm L₁</span>
@@ -91,66 +99,308 @@
         <button id="btn-fp-clear" class="pill-btn">Clear Loop</button>
       </div>
 
-      <!-- Overlay: Main Menu -->
-      <section id="overlay-menu" class="overlay-screen">
-        <div class="title-card">
-          <div class="brand-emblem" aria-hidden="true">
-            <span class="emblem-bar b1"></span>
-            <span class="emblem-bar b2"></span>
-            <span class="emblem-bar b3"></span>
-            <span class="emblem-bar b4"></span>
-          </div>
-          <h1 class="game-title">Marimba Planimeter</h1>
-          <p class="game-subtitle">Trace closed loops with a polar planimeter to measure exact areas and resonate tuned rosewood bars.</p>
-          <div class="menu-actions">
-            <button id="btn-play" class="cta-btn cta-primary">Play Campaign</button>
-            <div class="menu-sub-actions">
-              <button id="btn-open-levels" class="cta-btn cta-secondary">Select Level</button>
-              <button id="btn-freeplay" class="cta-btn cta-secondary">Freeplay Lab</button>
+      <!-- =========================================================
+           OVERLAY: INTERACTIVE MAIN MENU
+           ========================================================= -->
+      <section id="overlay-menu" class="overlay-screen is-visible" aria-label="Main Menu">
+        <div class="glass-card menu-card">
+          <div class="card-corner tl" aria-hidden="true"></div>
+          <div class="card-corner tr" aria-hidden="true"></div>
+          <div class="card-corner bl" aria-hidden="true"></div>
+          <div class="card-corner br" aria-hidden="true"></div>
+
+          <div class="brand-header">
+            <div class="brand-crest" aria-hidden="true">
+              <svg viewBox="0 0 84 54" width="76" height="48">
+                <circle cx="42" cy="27" r="24" fill="none" stroke="rgba(242,207,120,0.28)" stroke-width="1" stroke-dasharray="3 3"/>
+                <path d="M12 27 C24 8, 36 8, 42 27 C48 46, 60 46, 72 27" fill="none" stroke="#4fd1c5" stroke-width="1.6" opacity="0.85"/>
+                <rect x="20" y="13" width="8" height="28" rx="3" fill="url(#goldBar)" opacity="0.95"/>
+                <rect x="31" y="16" width="8" height="22" rx="3" fill="url(#goldBar)" opacity="0.9"/>
+                <rect x="42" y="19" width="8" height="16" rx="3" fill="url(#goldBar)" opacity="0.85"/>
+                <rect x="53" y="21" width="8" height="12" rx="3" fill="url(#goldBar)" opacity="0.8"/>
+                <circle cx="24" cy="19" r="1.2" fill="#071222"/>
+                <circle cx="35" cy="21" r="1.2" fill="#071222"/>
+                <circle cx="46" cy="23" r="1.2" fill="#071222"/>
+                <circle cx="57" cy="24.5" r="1.2" fill="#071222"/>
+                <defs>
+                  <linearGradient id="goldBar" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#ffeab0"/>
+                    <stop offset="55%" stop-color="#d9aa4c"/>
+                    <stop offset="100%" stop-color="#8d6522"/>
+                  </linearGradient>
+                </defs>
+              </svg>
+            </div>
+            <div class="lab-eyebrow">
+              <span class="eyebrow-dot"></span>
+              ACOUSTIC GEOMETRY LABORATORY
+              <span class="eyebrow-rule"></span>
+            </div>
+            <h1 class="game-title">Marimba Planimeter</h1>
+            <p class="game-subtitle">
+              Sweep precision polar linkages across the optical grid to integrate exact areas and harmonize tuned resonance bars.
+            </p>
+            <div class="formula-ribbon" aria-hidden="true">
+              <span>A = &frac12; &oint; (x&thinsp;dy &minus; y&thinsp;dx)</span>
+              <span class="formula-sep">&bull;</span>
+              <span id="menu-stars-summary">0 / 30 STARS</span>
             </div>
           </div>
-          <div class="controls-strip">
-            <span><kbd>Click / Drag</kbd> Trace Pegs</span>
-            <span><kbd>Z</kbd> / <kbd>Right-Click</kbd> Undo</span>
-            <span><kbd>P</kbd> Pole Socket</span>
-            <span><kbd>R</kbd> Clear</span>
+
+          <nav class="menu-nav" aria-label="Main Menu Navigation">
+            <button id="btn-play" class="lab-btn lab-btn-primary">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Play</span>
+              <span class="btn-tag" id="play-btn-tag">Folio I</span>
+            </button>
+
+            <div class="menu-grid-btns">
+              <button id="btn-open-levels" class="lab-btn lab-btn-glass">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                <span>Level Selection</span>
+              </button>
+
+              <button id="btn-open-instructions" class="lab-btn lab-btn-glass">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="M9 7h6"/><path d="M9 11h6"/></svg>
+                <span>Instructions</span>
+              </button>
+
+              <button id="btn-open-settings" class="lab-btn lab-btn-glass">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span>Settings</span>
+              </button>
+
+              <button id="btn-freeplay" class="lab-btn lab-btn-glass btn-accent-teal">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                <span>Freeplay Lab</span>
+              </button>
+            </div>
+          </nav>
+
+          <div class="menu-footer-meta">
+            <span><kbd>Drag / Click</kbd> Trace</span>
+            <span><kbd>Z</kbd> Undo</span>
+            <span><kbd>P</kbd> Pole</span>
+            <span><kbd>R</kbd> Reset</span>
           </div>
         </div>
       </section>
 
-      <!-- Overlay: Level Select -->
-      <section id="overlay-levels" class="overlay-screen hidden" aria-label="Level Select">
-        <div class="panel-card panel-wide">
+      <!-- =========================================================
+           OVERLAY: LEVEL SELECTION (Drafting Folios)
+           ========================================================= -->
+      <section id="overlay-levels" class="overlay-screen hidden" aria-label="Level Selection">
+        <div class="glass-card panel-wide">
+          <div class="card-corner tl" aria-hidden="true"></div>
+          <div class="card-corner tr" aria-hidden="true"></div>
           <div class="panel-header">
-            <h2>Drafting Folios</h2>
+            <div class="panel-title-group">
+              <span class="panel-eyebrow">EXPERIMENT CATALOG</span>
+              <h2>Level Selection</h2>
+            </div>
             <div class="panel-header-right">
               <span id="total-stars-badge" class="stars-badge">★ 0 / 30</span>
-              <button id="btn-levels-back" class="icon-btn" aria-label="Back">&times;</button>
+              <button id="btn-levels-back" class="icon-btn" aria-label="Close Level Selection">&times;</button>
             </div>
           </div>
           <div id="levels-grid" class="levels-grid"></div>
         </div>
       </section>
 
-      <!-- Overlay: Pause -->
-      <section id="overlay-pause" class="overlay-screen hidden" aria-label="Paused">
-        <div class="panel-card panel-compact">
-          <h2>Paused</h2>
-          <p class="panel-note">Your current trace is held safely on the board.</p>
-          <div class="stack-actions">
-            <button id="btn-resume" class="cta-btn cta-primary">Resume</button>
-            <button id="btn-pause-restart" class="cta-btn cta-secondary">Restart Level</button>
-            <button id="btn-pause-levels" class="cta-btn cta-secondary">Select Level</button>
-            <button id="btn-pause-menu" class="cta-btn cta-ghost">Main Menu</button>
+      <!-- =========================================================
+           OVERLAY: INSTRUCTIONS (Laboratory Manual)
+           ========================================================= -->
+      <section id="overlay-instructions" class="overlay-screen hidden" aria-label="Instructions">
+        <div class="glass-card panel-wide panel-manual">
+          <div class="card-corner tl" aria-hidden="true"></div>
+          <div class="card-corner tr" aria-hidden="true"></div>
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-eyebrow">LABORATORY PROTOCOL</span>
+              <h2>Instructions</h2>
+            </div>
+            <button id="btn-instructions-back" class="icon-btn" aria-label="Close Instructions">&times;</button>
+          </div>
+
+          <div class="manual-grid">
+            <div class="manual-section">
+              <h3><span class="sec-num">01</span> The Polar Planimeter</h3>
+              <p>
+                A real planimeter measures the <strong>exact signed area</strong> of any closed loop using Green's Theorem:
+                as the tracer sweeps around a shape, its perpendicular vernier wheel integrates enclosed area.
+              </p>
+              <div class="manual-formula">A = &frac12; &oint; (x&thinsp;dy &minus; y&thinsp;dx)</div>
+              <p class="manual-note">
+                Keep every traced vertex inside the dashed <strong>brass reach ring</strong> and outside any hatched
+                <strong>inner dead zone</strong> (<code>|L₁ &minus; L₂|</code>). Switch anchor sockets anytime before tracing.
+              </p>
+            </div>
+
+            <div class="manual-section">
+              <h3><span class="sec-num">02</span> Instrument Key</h3>
+              <ul class="manual-key-list">
+                <li>
+                  <span class="key-swatch sw-chamber"></span>
+                  <div>
+                    <strong>Chamber Bar (●)</strong>
+                    <span>Must be enclosed strictly <em>inside</em> your closed loop.</span>
+                  </div>
+                </li>
+                <li>
+                  <span class="key-swatch sw-strike"></span>
+                  <div>
+                    <strong>Strike Bar (◆)</strong>
+                    <span>Must be <em>crossed</em> by at least one edge of your trace.</span>
+                  </div>
+                </li>
+                <li>
+                  <span class="key-swatch sw-mute"></span>
+                  <div>
+                    <strong>Felt Dampener</strong>
+                    <span>Impassable acoustic block—route edges around it.</span>
+                  </div>
+                </li>
+                <li>
+                  <span class="key-swatch sw-fig8"></span>
+                  <div>
+                    <strong>Signed Figure-8</strong>
+                    <span>Crossing yourself creates a <em>coral hatched</em> negative lobe that subtracts from total area.</span>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="manual-controls-bar">
+            <span><kbd>Click / Drag</kbd> Plot vertices</span>
+            <span><kbd>Right-Click</kbd> / <kbd>Z</kbd> Undo</span>
+            <span><kbd>P</kbd> Switch pole</span>
+            <span><kbd>H</kbd> Folio hint</span>
+            <span><kbd>WASD / Arrows</kbd> Move cursor</span>
+            <span><kbd>Space / Enter</kbd> Place peg</span>
+            <span><kbd>R</kbd> Clear loop</span>
+            <span><kbd>M</kbd> Mute</span>
+          </div>
+
+          <div class="panel-actions-row">
+            <button id="btn-instructions-play" class="lab-btn lab-btn-primary btn-compact">Start Experiment</button>
           </div>
         </div>
       </section>
 
-      <!-- Overlay: Level Complete -->
+      <!-- =========================================================
+           OVERLAY: SETTINGS (Instrument Calibration)
+           ========================================================= -->
+      <section id="overlay-settings" class="overlay-screen hidden" aria-label="Settings">
+        <div class="glass-card panel-compact">
+          <div class="card-corner tl" aria-hidden="true"></div>
+          <div class="card-corner tr" aria-hidden="true"></div>
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-eyebrow">CALIBRATION</span>
+              <h2>Settings</h2>
+            </div>
+            <button id="btn-settings-back" class="icon-btn" aria-label="Close Settings">&times;</button>
+          </div>
+
+          <div class="settings-list">
+            <div class="setting-row">
+              <div class="setting-info">
+                <strong>Acoustic Audio</strong>
+                <span>Web Audio rosewood marimba synthesizer</span>
+              </div>
+              <button id="toggle-audio" class="lab-switch is-on" role="switch" aria-checked="true" aria-label="Toggle Audio">
+                <span class="switch-thumb"></span>
+              </button>
+            </div>
+
+            <div class="setting-row setting-slider-row">
+              <div class="setting-info">
+                <strong>Master Volume</strong>
+                <span id="label-volume">72%</span>
+              </div>
+              <div class="setting-inline">
+                <input id="slider-volume" class="lab-slider" type="range" min="0" max="100" step="2" value="72" />
+                <button id="btn-test-chime" class="mini-btn">Chime</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <strong>Reach Compass Guides</strong>
+                <span>Outer arm ring &amp; inner dead-zone hatching</span>
+              </div>
+              <button id="toggle-guides" class="lab-switch is-on" role="switch" aria-checked="true" aria-label="Toggle Reach Guides">
+                <span class="switch-thumb"></span>
+              </button>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <strong>Coordinate Grid</strong>
+                <span>Optical blueprint line density</span>
+              </div>
+              <div class="segmented" id="seg-grid">
+                <button class="seg-btn" data-grid="subtle">Subtle</button>
+                <button class="seg-btn active" data-grid="standard">Std</button>
+                <button class="seg-btn" data-grid="blueprint">Bright</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info">
+                <strong>Reduced Motion</strong>
+                <span>Calmer background rings &amp; subtle shake</span>
+              </div>
+              <button id="toggle-motion" class="lab-switch" role="switch" aria-checked="false" aria-label="Toggle Reduced Motion">
+                <span class="switch-thumb"></span>
+              </button>
+            </div>
+
+            <div class="setting-row setting-danger-row">
+              <div class="setting-info">
+                <strong>Saved Progress</strong>
+                <span id="label-progress-count">0 / 30 stars recorded</span>
+              </div>
+              <button id="btn-reset-save" class="mini-btn mini-danger">Reset Data</button>
+            </div>
+          </div>
+
+          <div class="panel-actions-row">
+            <button id="btn-settings-done" class="lab-btn lab-btn-primary btn-compact">Apply &amp; Close</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           OVERLAY: PAUSE
+           ========================================================= -->
+      <section id="overlay-pause" class="overlay-screen hidden" aria-label="Paused">
+        <div class="glass-card panel-compact">
+          <div class="card-corner tl" aria-hidden="true"></div>
+          <div class="card-corner tr" aria-hidden="true"></div>
+          <span class="panel-eyebrow center-eyebrow">MEASUREMENT HELD</span>
+          <h2 class="center-heading">Paused</h2>
+          <p class="panel-note">Your active trace and vernier reading remain locked on the plate.</p>
+          <div class="stack-actions">
+            <button id="btn-resume" class="lab-btn lab-btn-primary">Resume</button>
+            <button id="btn-pause-restart" class="lab-btn lab-btn-glass">Restart Folio</button>
+            <button id="btn-pause-levels" class="lab-btn lab-btn-glass">Level Selection</button>
+            <button id="btn-pause-settings" class="lab-btn lab-btn-glass">Settings</button>
+            <button id="btn-pause-menu" class="lab-btn lab-btn-ghost">Main Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           OVERLAY: LEVEL COMPLETE
+           ========================================================= -->
       <section id="overlay-complete" class="overlay-screen hidden" aria-label="Level Complete">
-        <div class="panel-card panel-compact complete-card">
+        <div class="glass-card panel-compact complete-card">
+          <div class="card-corner tl" aria-hidden="true"></div>
+          <div class="card-corner tr" aria-hidden="true"></div>
           <div class="complete-eyebrow" id="complete-eyebrow">Folio Harmonized</div>
-          <h2 id="complete-title">First Resonance</h2>
+          <h2 id="complete-title" class="center-heading">First Resonance</h2>
           <div id="complete-stars" class="complete-stars" aria-label="Stars earned"></div>
           <div class="complete-stats">
             <div class="stat-box">
@@ -158,7 +408,7 @@
               <strong id="stat-area">9 u²</strong>
             </div>
             <div class="stat-box">
-              <span class="stat-label">Trace Length</span>
+              <span class="stat-label">Perimeter</span>
               <strong id="stat-len">12 / 12</strong>
             </div>
             <div class="stat-box">
@@ -167,25 +417,25 @@
             </div>
           </div>
           <div class="stack-actions">
-            <button id="btn-next-level" class="cta-btn cta-primary">Next Folio</button>
+            <button id="btn-next-level" class="lab-btn lab-btn-primary">Next Folio</button>
             <div class="menu-sub-actions">
-              <button id="btn-complete-retry" class="cta-btn cta-secondary">Replay</button>
-              <button id="btn-complete-levels" class="cta-btn cta-secondary">Folios</button>
+              <button id="btn-complete-retry" class="lab-btn lab-btn-glass">Replay</button>
+              <button id="btn-complete-levels" class="lab-btn lab-btn-glass">Folios</button>
             </div>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Legend Footer (minimal & unobtrusive) -->
+    <!-- Bottom Legend Footer -->
     <footer id="hud-bottom" class="hud-footer hidden">
       <div class="legend-items">
-        <span class="legend-chip"><span class="dot dot-chamber"></span> Enclose Chamber Bar</span>
-        <span class="legend-chip"><span class="dot dot-strike"></span> Cross Strike Bar</span>
-        <span class="legend-chip"><span class="dot dot-mute"></span> Felt Dampener (Block)</span>
-        <span class="legend-chip"><span class="dot dot-pole"></span> Brass Pole Socket</span>
+        <span class="legend-chip"><span class="dot dot-chamber"></span> Chamber (Enclose)</span>
+        <span class="legend-chip"><span class="dot dot-strike"></span> Strike (Cross)</span>
+        <span class="legend-chip"><span class="dot dot-mute"></span> Felt Dampener</span>
+        <span class="legend-chip"><span class="dot dot-pole"></span> Pole Socket</span>
       </div>
-      <div id="footer-status" class="footer-status">Select a starting brass peg to begin tracing.</div>
+      <div id="footer-status" class="footer-status">Select a starting node to begin tracing.</div>
     </footer>
   </div>
 
