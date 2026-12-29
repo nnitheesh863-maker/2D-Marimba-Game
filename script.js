@@ -1860,7 +1860,7 @@
       id: 1,
       title: 'First Resonance',
       shapeType: 'SQUARE',
-      tolerance: 0.5,
+      tolerance: 0.75,
       missionText: 'Trace a closed square around C4 to obtain its target area.',
       targetArea: 9,
       parPerimeter: 12,
@@ -1878,11 +1878,12 @@
       id: 2,
       title: 'Harmonic Gauntlet',
       shapeType: '3-PHASE GAUNTLET',
-      tolerance: 0.25,
-      maxAttempts: 5,
+      tolerance: 0.5,
+      maxAttempts: 10,
+      timeLimitSec: 360,
       missionText: 'Phase 1/3: Cut a beveled trapezoid past the dampener to enclose E4 & strike A4.',
       targetArea: 10,
-      parPerimeter: 14,
+      parPerimeter: 16,
       L1: 6.0,
       L2: 6.0,
       poles: [{ id: 'A', x: 6.0, y: 8.95 }],
@@ -1899,10 +1900,10 @@
         {
           label: 'BEVELED TRAPEZOID',
           title: 'Phase 1 · Diagonal Bevel',
-          tolerance: 0.25,
+          tolerance: 0.5,
           missionText: 'Phase 1/3: Cut a beveled trapezoid (Area 10) enclosing E4 & striking A4.',
           targetArea: 10,
-          parPerimeter: 14,
+          parPerimeter: 16,
           L1: 6.0,
           L2: 6.0,
           poles: [{ id: 'A', x: 6.0, y: 8.95 }],
@@ -1918,29 +1919,29 @@
         {
           label: 'MOVING TARGET',
           title: 'Phase 2 · Moving Target Sweep',
-          tolerance: 0.15,
+          tolerance: 0.5,
           missionText: 'Phase 2/3: Enclose G4 AND capture the oscillating C5 target inside Area 12!',
           targetArea: 12,
-          parPerimeter: 14,
+          parPerimeter: 16,
           L1: 8.0,
           L2: 8.0,
           poles: [{ id: 'A', x: -0.9, y: 4.0 }],
           defaultPole: 0,
           bars: [
             { id: 'p2_g4', note: 'G4', type: 'chamber', x: 6.0, y: 4.2, w: 1.25, h: 0.62 },
-            { id: 'p2_c5', note: 'C5', type: 'chamber', x: 6.0, y: 3.0, w: 1.05, h: 0.54, motion: { axis: 'x', origin: 6.0, amp: 1.25, speed: 1.45, phase: 0 } }
+            { id: 'p2_c5', note: 'C5', type: 'chamber', x: 6.0, y: 3.0, w: 1.05, h: 0.54, motion: { axis: 'x', origin: 6.0, amp: 1.0, speed: 0.85, phase: 0 } }
           ],
           dampeners: []
         },
         {
           label: 'GRAND FINALE',
           title: 'Phase 3 · Counterpoint Finale',
-          tolerance: 0.02,
-          missionText: 'Phase 3/3: Switch to Pole B, weave past both dampeners for EXACT Area 14 & chime all 4 bars!',
+          tolerance: 0.5,
+          missionText: 'Phase 3/3: Switch to Pole B, weave past both dampeners for Area 14 & chime all 4 bars!',
           targetArea: 14,
-          parPerimeter: 22,
-          L1: 5.2,
-          L2: 5.2,
+          parPerimeter: 24,
+          L1: 6.0,
+          L2: 6.0,
           poles: [
             { id: 'A', x: -0.9, y: 2.5 },
             { id: 'B', x: 12.9, y: 5.5 }
@@ -1948,7 +1949,7 @@
           defaultPole: 0,
           bars: [
             { id: 'p3_e4', note: 'E4', type: 'chamber', x: 5.5, y: 4.5, w: 0.85, h: 0.58 },
-            { id: 'p3_g4', note: 'G4', type: 'chamber', x: 9.0, y: 3.5, w: 1.15, h: 0.60, motion: { axis: 'y', origin: 3.5, amp: 0.72, speed: 1.65, phase: 0.8 } },
+            { id: 'p3_g4', note: 'G4', type: 'chamber', x: 9.0, y: 3.5, w: 1.15, h: 0.60, motion: { axis: 'y', origin: 3.5, amp: 0.55, speed: 0.9, phase: 0.8 } },
             { id: 'p3_a4', note: 'A4', type: 'strike',  x: 7.0, y: 4.0, w: 1.05, h: 0.50, strikeW: 0.85, strikeH: 0.40 },
             { id: 'p3_c5', note: 'C5', type: 'strike',  x: 6.5, y: 6.0, w: 1.05, h: 0.50, strikeW: 0.85, strikeH: 0.40 }
           ],
@@ -1963,7 +1964,7 @@
       id: 3,
       title: 'Mallet & Chamber',
       shapeType: 'RECTANGLE',
-      tolerance: 0.25,
+      tolerance: 0.5,
       missionText: 'Enclose chamber bar D4 while crossing strike bar A4 on an edge.',
       targetArea: 12,
       parPerimeter: 14,
@@ -1982,7 +1983,7 @@
       id: 4,
       title: 'Felt Dampener',
       shapeType: 'U-BRIDGE',
-      tolerance: 0.25,
+      tolerance: 0.5,
       missionText: 'Route a U-shaped bridge beneath the felt mute to chime C4, E4 & G4.',
       targetArea: 10,
       parPerimeter: 22,
@@ -2004,7 +2005,7 @@
       id: 5,
       title: 'The Pivot Choice',
       shapeType: 'PIVOT REACH',
-      tolerance: 0.25,
+      tolerance: 0.5,
       missionText: 'Switch the planimeter anchor socket to reach and enclose G4 & C5.',
       targetArea: 12,
       parPerimeter: 14,
@@ -2026,7 +2027,7 @@
       id: 6,
       title: 'Beveled Harmony',
       shapeType: 'TRAPEZOID',
-      tolerance: 0.02,
+      tolerance: 0.5,
       missionText: 'Cut a precision diagonal bevel past the dampener to strike A4.',
       targetArea: 10,
       parPerimeter: 14,
@@ -2048,8 +2049,8 @@
       id: 7,
       title: 'Inner Dead Zone',
       shapeType: 'ANNULUS BAND',
-      tolerance: 0.02,
-      maxAttempts: 6,
+      tolerance: 0.5,
+      maxAttempts: 10,
       missionText: 'Escape the inner dead zone by choosing the optimal central pole.',
       targetArea: 12,
       parPerimeter: 16,
@@ -2072,8 +2073,8 @@
       id: 8,
       title: 'Dual Counterpoint',
       shapeType: 'STEPPED L',
-      tolerance: 0.02,
-      maxAttempts: 6,
+      tolerance: 0.5,
+      maxAttempts: 10,
       missionText: 'Weave between two dampeners to harmonize a 4-bar chord with exact area.',
       targetArea: 14,
       parPerimeter: 22,
@@ -2100,8 +2101,8 @@
       id: 9,
       title: 'Figure-Eight Deduction',
       shapeType: 'FIGURE-8',
-      tolerance: 0.02,
-      maxAttempts: 6,
+      tolerance: 0.5,
+      maxAttempts: 10,
       missionText: 'Cross your trace into a bowtie so negative winding subtracts to Area 8.',
       targetArea: 8,
       parPerimeter: 30,
@@ -2121,8 +2122,8 @@
         id: 10,
         title: "Luthier's Concerto",
         shapeType: 'GRAND CROSS',
-        tolerance: 0.02,
-        maxAttempts: 6,
+        tolerance: 0.5,
+        maxAttempts: 10,
         missionText: 'Select socket B and trace a symmetric cross framing both dampeners.',
         targetArea: 16,
         parPerimeter: 20,
@@ -3566,7 +3567,7 @@
       if (this.save && this.save.difficulty === 'relaxed' && (this.totalPhases || 1) === 1) return 0;
       const baseLimit = (typeof this.baseLevel.timeLimitSec === 'number')
         ? this.baseLevel.timeLimitSec
-        : ((this.totalPhases || 1) > 1 ? 240 : Math.round(110 + ((this.level && this.level.parPerimeter) ? this.level.parPerimeter : 14) * 2.5));
+        : ((this.totalPhases || 1) > 1 ? 360 : Math.round(180 + ((this.level && this.level.parPerimeter) ? this.level.parPerimeter : 14) * 3.0));
       return Math.round(baseLimit * diffSpec.timeMult);
     }
 
@@ -4100,8 +4101,8 @@
         const timeRatio = MathUtil.clamp(1 - (elapsedSec - parTime * 0.5) / (parTime * 1.6), 0.15, 1);
 
         let stars = 1;
-        if (perim <= this.level.parPerimeter + 2.5 && (this.mistakes || 0) <= 3) stars = 2;
-        if (Math.abs(absA - target) <= 0.02 && perim <= this.level.parPerimeter + 0.15 && (this.mistakes || 0) <= 1) stars = 3;
+        if (perim <= this.level.parPerimeter + 4.0 && (this.mistakes || 0) <= 5) stars = 2;
+        if (Math.abs(absA - target) <= 0.25 && perim <= this.level.parPerimeter + 1.5 && (this.mistakes || 0) <= 2) stars = 3;
 
         const basePts = this.totalPhases > 1 ? 1500 : 1000;
         const accPts = Math.round(accuracyPct * 5);
