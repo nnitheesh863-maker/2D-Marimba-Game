@@ -118,9 +118,13 @@
         <div class="drawer-header">
           <span class="drawer-title">
             <span class="brand-mini-mark" aria-hidden="true"></span>
-            20-Key Rosewood Marimba · Tap to Audition · Synced with Planimeter
+            <span>Musical Command Keyboard</span>
+            <span id="drawer-feedback" class="drawer-feedback">Tap keys to control planimeter operations</span>
           </span>
-          <button id="btn-close-marimba" class="hint-close" aria-label="Close Marimba Drawer">&times;</button>
+          <div class="drawer-actions">
+            <button id="btn-drawer-cmd" class="drawer-cmd-btn active" title="Toggle between Command Mode and Free Jam Mode">Commands ON</button>
+            <button id="btn-close-marimba" class="hint-close" aria-label="Close Marimba Drawer">&times;</button>
+          </div>
         </div>
         <canvas id="marimba-mini-canvas" width="980" height="170" aria-label="Interactive Mini Marimba Keys"></canvas>
       </div>

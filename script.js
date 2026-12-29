@@ -79,6 +79,25 @@
       m:  Object.freeze({ code: 'm',  label: 'Meters',      lengthScale: 0.5, areaScale: 0.25, areaUnit: 'm²' })
     }),
     UNIT_ORDER: Object.freeze(['u', 'cm', 'mm', 'm']),
+    KEY_COMMANDS: Object.freeze({
+      C4:     { badge: 'PT',   action: 'placePoint',   label: 'Place Point' },
+      D4:     { badge: 'SEL',  action: 'selectNext',   label: 'Select Anchor' },
+      E4:     { badge: 'BND',  action: 'closeLoop',    label: 'Confirm Boundary' },
+      F4:     { badge: 'AREA', action: 'calcArea',     label: 'Calculate Area' },
+      G4:     { badge: 'UNDO', action: 'undo',         label: 'Undo Point' },
+      A4:     { badge: 'RST',  action: 'resetTrace',   label: 'Reset Trace' },
+      B4:     { badge: 'POLE', action: 'switchPole',   label: 'Switch Pole' },
+      C5:     { badge: 'PREV', action: 'prevLevel',    label: 'Previous Folio' },
+      D5:     { badge: 'NEXT', action: 'nextLevel',    label: 'Next Folio' },
+      E5:     { badge: 'UNIT', action: 'cycleUnit',    label: 'Cycle Unit' },
+      F5:     { badge: 'VEC',  action: 'toggleVec',    label: 'Shoelace Vectors' },
+      G5:     { badge: 'HINT', action: 'toggleHint',   label: 'Toggle Hint' },
+      'C#4':  { badge: '←',    action: 'moveLeft',     label: 'Move Left' },
+      'D#4':  { badge: '→',    action: 'moveRight',    label: 'Move Right' },
+      'F#4':  { badge: '↑',    action: 'moveUp',       label: 'Move Up' },
+      'G#4':  { badge: '↓',    action: 'moveDown',     label: 'Move Down' },
+      'A#4':  { badge: 'CHK',  action: 'auditionTgt',  label: 'Play Target Chord' }
+    }),
     PALETTE: Object.freeze({
       navyVoid: '#040811',
       navyDeep: '#081427',
@@ -1105,6 +1124,40 @@
       this.playNote('E4', 0.25, 0);
       this.playNote('D4', 0.22, 0.09);
     }
+
+    /** Crisp musical confirmation cue for valid key-based command actions */
+    playCommandSuccess(note = 'C5') {
+      if (this.muted) return;
+      this.playNote(note, 0.44, 0, { hitRatio: 0.5 });
+      const fifthMap = {
+        C4: 'G4', D4: 'A4', E4: 'B4', F4: 'C5', G4: 'D5', A4: 'E5', B4: 'F#5',
+        C5: 'G5', D5: 'G5', E5: 'B4', F5: 'C5', G5: 'D5'
+      };
+      this.playNote(fifthMap[note] || 'G5', 0.24, 0.055, { hitRatio: 0.5 });
+    }
+
+    /** Distinct dissonant muted cue for invalid selection or blocked command */
+    playCommandError() {
+      if (this.muted) return;
+      this.playNote('C4', 0.34, 0, { duration: 0.28, hitRatio: 0.2 });
+      this.playNote('F#4', 0.28, 0.03, { duration: 0.26, hitRatio: 0.2 });
+      this.playMuteThud();
+    }
+
+    /** Ascending harmonic fanfare for completed measurement operations */
+    playMeasurementComplete(notes, exact = true) {
+      if (this.muted) return;
+      if (exact) {
+        const chord = (notes && notes.length) ? [...new Set(notes)] : ['C4', 'E4', 'G4', 'C5'];
+        chord.sort((a, b) => (Config.NOTES[a] || 0) - (Config.NOTES[b] || 0));
+        chord.forEach((n, i) => this.playNote(n, 0.5, i * 0.075, { hitRatio: 0.5 }));
+        this.playNote('G5', 0.28, chord.length * 0.075 + 0.05, { hitRatio: 0.5 });
+      } else {
+        this.playNote('C4', 0.38, 0);
+        this.playNote('E4', 0.36, 0.07);
+        this.playNote('G4', 0.34, 0.14);
+      }
+    }
   }
 
   /* -------------------------------------------------------------------
@@ -1157,6 +1210,7 @@
       this.selectedNote = 'A4';
       this.hoveredNote = null;
       this.targetMode = false;
+      this.commandMode = true;
       this.targetNotes = new Set();
       this.litNotes = new Set();
       this.listeners = [];
@@ -1176,7 +1230,8 @@
       return {
         note, freq, wavelengthCm, isSharp, slot, kbd, pitchT,
         press: 0, pressVel: 0, vibAmp: 0, vibPhase: 0,
-        glow: 0, hitAlpha: 0, hitRatio: 0.5, envDuration: 1.2
+        glow: 0, hitAlpha: 0, hitRatio: 0.5, envDuration: 1.2,
+        fbType: null, fbAlpha: 0
       };
     }
 
@@ -1272,6 +1327,17 @@
       }
     }
 
+    /** Triggers colored visual feedback ring on a specific key ('ok' | 'err' | 'done') */
+    flashKeyFeedback(note, type = 'ok') {
+      const k = this.keysByNote.get(note);
+      if (!k) return;
+      k.fbType = type;
+      k.fbAlpha = 1.0;
+      k.pressVel += type === 'err' ? 5 : 9;
+      k.vibAmp = Math.max(k.vibAmp, type === 'err' ? 1.35 : 0.9);
+      k.glow = Math.max(k.glow, type === 'done' ? 1.35 : 0.95);
+    }
+
     playSequence(notes, spacingMs = 105) {
       this.cancelSequences();
       notes.forEach((n, idx) => {
@@ -1313,6 +1379,8 @@
         k.glow *= Math.pow(Math.sqrt(decayBase), dt);
         if (k.glow < 0.005) k.glow = 0;
         k.hitAlpha = Math.max(0, k.hitAlpha - dt * 2.4);
+        k.fbAlpha = Math.max(0, k.fbAlpha - dt * 1.65);
+        if (k.fbAlpha <= 0.01) k.fbType = null;
       }
     }
 
@@ -1455,7 +1523,11 @@
       ctx.save();
       let stroke = k.isSharp ? 'rgba(228, 185, 92, 0.38)' : 'rgba(228, 185, 92, 0.5)';
       let lw = compact ? 1.2 : 1.7;
-      if (isLit) { stroke = '#88ffd2'; lw = compact ? 2.2 : 3; }
+      if (k.fbAlpha > 0.05) {
+        if (k.fbType === 'err') { stroke = '#ff8b78'; lw = compact ? 2.8 : 3.4; }
+        else if (k.fbType === 'done') { stroke = '#ffe89a'; lw = compact ? 2.8 : 3.4; }
+        else { stroke = '#72ffd0'; lw = compact ? 2.6 : 3.2; }
+      } else if (isLit) { stroke = '#88ffd2'; lw = compact ? 2.2 : 3; }
       else if (isSelected) { stroke = '#4fd1c5'; lw = 2.8; }
       else if (isHover) { stroke = '#ffe8a8'; lw = compact ? 2 : 2.6; }
       else if (isTarget) {
@@ -1467,6 +1539,17 @@
       ctx.lineWidth = lw;
       this.roundRect(ctx, x, y, w, h, compact ? 5 : 9);
       ctx.stroke();
+
+      // Subtle tinted overlay flash for key-command feedback ('ok' emerald / 'err' coral / 'done' gold)
+      if (k.fbAlpha > 0.04) {
+        ctx.fillStyle = k.fbType === 'err'
+          ? `rgba(229, 86, 68, ${k.fbAlpha * 0.42})`
+          : k.fbType === 'done'
+            ? `rgba(255, 220, 118, ${k.fbAlpha * 0.38})`
+            : `rgba(72, 213, 163, ${k.fbAlpha * 0.34})`;
+        this.roundRect(ctx, x, y, w, h, compact ? 5 : 9);
+        ctx.fill();
+      }
 
       const pinR = compact ? 1.8 : 3.2;
       for (const frac of [0.224, 0.776]) {
@@ -1488,7 +1571,15 @@
         : `700 ${k.isSharp ? 11.5 : 14}px Georgia, serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(k.note, x + w * 0.5, y + h * 0.54);
+      const cmd = (compact && this.commandMode) ? Config.KEY_COMMANDS[k.note] : null;
+      ctx.fillText(k.note, x + w * 0.5, y + h * (cmd ? 0.38 : 0.54));
+
+      // Crisp command badge inside each key when Musical Command Mode is active!
+      if (cmd) {
+        ctx.fillStyle = k.isSharp ? 'rgba(116, 238, 228, 0.95)' : 'rgba(255, 230, 148, 0.96)';
+        ctx.font = `700 ${k.isSharp ? 9 : 8.5}px ui-monospace, Consolas, monospace`;
+        ctx.fillText(cmd.badge, x + w * 0.5, y + h * (k.isSharp ? 0.72 : 0.76));
+      }
 
       if (showKbdHints && k.kbd) {
         ctx.fillStyle = 'rgba(228, 185, 92, 0.62)';
@@ -2106,6 +2197,229 @@
       const willOpen = d.classList.contains('hidden');
       d.classList.toggle('hidden', !willOpen);
       if (this.ui.btnHudMarimba) this.ui.btnHudMarimba.classList.toggle('active', willOpen);
+    }
+
+    setDrawerFeedback(text, type = '') {
+      const el = this.ui.drawerFeedback;
+      if (!el) return;
+      el.textContent = text;
+      el.className = 'drawer-feedback';
+      if (type === 'ok') el.classList.add('fb-ok');
+      else if (type === 'err') el.classList.add('fb-err');
+      else if (type === 'done') el.classList.add('fb-done');
+    }
+
+    /** Executes musical-key planimeter commands with clear audio + visual feedback */
+    executeMarimbaCommand(note, hitRatio = 0.5) {
+      if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
+      const cmd = Config.KEY_COMMANDS[note];
+      if (!cmd || !this.marimba || !this.marimba.commandMode) {
+        this.marimba.strikeNote(note, 0.85, 'user', hitRatio);
+        this.setDrawerFeedback(`♪ ${note} (${(Config.NOTES[note] || 440).toFixed(1)} Hz)`, 'ok');
+        return;
+      }
+
+      const fail = msg => {
+        this.audio.playCommandError();
+        this.marimba.strikeNote(note, 0.45, 'planimeter', hitRatio);
+        this.marimba.flashKeyFeedback(note, 'err');
+        this.fx.shake(4, 0.14);
+        this.setDrawerFeedback(`✗ ${msg}`, 'err');
+        this.ui.footerStatus.textContent = msg;
+      };
+
+      const succeed = (msg, fbType = 'ok', soundNote = note) => {
+        this.audio.playCommandSuccess(soundNote);
+        this.marimba.strikeNote(note, 0.82, 'planimeter', hitRatio);
+        this.marimba.flashKeyFeedback(note, fbType);
+        this.setDrawerFeedback(`✓ ${msg}`, fbType);
+      };
+
+      switch (cmd.action) {
+        case 'placePoint': {
+          const peg = this.hoverPeg || {
+            x: MathUtil.clamp(Math.round(this.cursorGrid.x), 0, Config.GRID_COLS),
+            y: MathUtil.clamp(Math.round(this.cursorGrid.y), 0, Config.GRID_ROWS)
+          };
+          const prevLen = this.vertices.length;
+          const prevClosed = this.closed;
+          this.handlePegClick(peg);
+          if (this.closed && !prevClosed) {
+            const m = PlanimeterEngine.measure(this.vertices, true, this.save.unit, this.save.precision);
+            this.marimba.flashKeyFeedback(note, 'done');
+            this.setDrawerFeedback(`★ Boundary sealed · ${m.areaText}`, 'done');
+          } else if (this.vertices.length > prevLen) {
+            succeed(`Point P${this.vertices.length} placed at (${peg.x}, ${peg.y})`);
+          } else {
+            fail('Blocked or invalid point position');
+          }
+          break;
+        }
+        case 'selectNext': {
+          if (this.vertices.length === 0) {
+            fail('No anchor points traced yet');
+            return;
+          }
+          this.cycleSelectedVertex(1);
+          const v = this.vertices[this.selectedVertex];
+          succeed(`Selected P${this.selectedVertex + 1} (${v.x}, ${v.y})`);
+          break;
+        }
+        case 'closeLoop': {
+          if (this.closed) {
+            fail('Boundary is already closed');
+            return;
+          }
+          if (this.vertices.length < 3) {
+            fail(`Need ${3 - this.vertices.length} more point${3 - this.vertices.length > 1 ? 's' : ''} to close`);
+            return;
+          }
+          const last = this.vertices[this.vertices.length - 1];
+          const first = this.vertices[0];
+          const check = CollisionSystem.validateSegment(last, first, this.polePos, this.L1, this.L2, this.getActiveDampeners());
+          if (!check.ok) {
+            this.flashBlocked(check, last.x, last.y);
+            fail(check.reason);
+            return;
+          }
+          this.closed = true;
+          this.recomputeActiveBars(true);
+          const m = PlanimeterEngine.measure(this.vertices, true, this.save.unit, this.save.precision);
+          if (!m.validation.valid) {
+            fail('Collinear boundary (zero area)');
+            this.syncHUD();
+            return;
+          }
+          this.onLoopClosed();
+          this.syncHUD();
+          this.marimba.flashKeyFeedback(note, 'done');
+          this.setDrawerFeedback(`★ Boundary closed · ${m.areaText}`, 'done');
+          break;
+        }
+        case 'calcArea': {
+          const m = PlanimeterEngine.measure(this.vertices, this.closed, this.save.unit, this.save.precision);
+          if (this.ui.inspectorDrawer && this.ui.inspectorDrawer.classList.contains('hidden')) {
+            this.toggleInspectorDrawer();
+          } else {
+            this.syncInspector();
+          }
+          if (m.verticesCount < 3) {
+            fail('Need 3+ vertices to calculate area');
+            return;
+          }
+          const exact = this.mode === 'PLAYING' && this.closed && Math.abs(m.absAreaGrid - this.level.targetArea) < 0.02;
+          this.audio.playMeasurementComplete(this.level.bars ? this.level.bars.map(b => b.note) : null, exact);
+          this.marimba.strikeNote(note, 0.9, 'planimeter', hitRatio);
+          this.marimba.flashKeyFeedback(note, exact ? 'done' : 'ok');
+          const tag = this.closed ? `Area = ${m.areaText}` : `Preview = ${m.areaText}`;
+          this.setDrawerFeedback(`★ ${tag} · P ${m.perimText}`, exact ? 'done' : 'ok');
+          this.fx.spawnLabel(m.centroid.x, m.centroid.y, m.areaText, exact ? '#a8ffe0' : '#ffe6a3', 1.2);
+          break;
+        }
+        case 'undo': {
+          if (this.vertices.length === 0) {
+            fail('Nothing to undo');
+            return;
+          }
+          this.undoVertex();
+          succeed('Last vertex undone');
+          break;
+        }
+        case 'resetTrace': {
+          if (this.vertices.length === 0) {
+            fail('Trace is already empty');
+            return;
+          }
+          this.clearLoop();
+          succeed('Trace reset cleanly');
+          break;
+        }
+        case 'switchPole': {
+          const poles = this.getActivePoles();
+          if (!poles || poles.length <= 1) {
+            fail('Only 1 pole socket in this folio');
+            return;
+          }
+          this.switchPole();
+          succeed(`Pole socket ${poles[this.poleIndex].id} active`);
+          break;
+        }
+        case 'prevLevel': {
+          if (this.mode === 'FREEPLAY') {
+            this.startLevel(0);
+            succeed('Loaded Folio I');
+          } else {
+            const idx = (this.levelIndex - 1 + LevelLibrary.length) % LevelLibrary.length;
+            this.startLevel(idx);
+            succeed(`Folio ${Config.ROMAN[idx]}: ${this.level.title}`);
+          }
+          break;
+        }
+        case 'nextLevel': {
+          if (this.mode === 'FREEPLAY') {
+            this.startLevel(0);
+            succeed('Loaded Folio I');
+          } else {
+            const idx = (this.levelIndex + 1) % LevelLibrary.length;
+            this.startLevel(idx);
+            succeed(`Folio ${Config.ROMAN[idx]}: ${this.level.title}`);
+          }
+          break;
+        }
+        case 'cycleUnit': {
+          const idx = Config.UNIT_ORDER.indexOf(this.save.unit);
+          this.save.unit = Config.UNIT_ORDER[(idx + 1) % Config.UNIT_ORDER.length];
+          this.persistSave();
+          this.syncSettingsUI();
+          this.syncHUD();
+          succeed(`Unit switched to ${this.save.unit}`);
+          break;
+        }
+        case 'toggleVec': {
+          this.save.showShoelace = !this.save.showShoelace;
+          this.persistSave();
+          this.syncSettingsUI();
+          succeed(`Shoelace vectors ${this.save.showShoelace ? 'ON' : 'OFF'}`);
+          break;
+        }
+        case 'toggleHint': {
+          this.toggleHint();
+          succeed('Folio hint toggled');
+          break;
+        }
+        case 'auditionTgt': {
+          const tgt = this.level.bars ? this.level.bars.map(b => b.note) : ['C4', 'E4', 'G4'];
+          this.marimba.playChord(tgt);
+          this.setDrawerFeedback(`♪ Target chord: ${tgt.join(' · ')}`, 'ok');
+          break;
+        }
+        case 'moveLeft':
+        case 'moveRight':
+        case 'moveUp':
+        case 'moveDown': {
+          const dx = cmd.action === 'moveLeft' ? -1 : cmd.action === 'moveRight' ? 1 : 0;
+          const dy = cmd.action === 'moveUp' ? -1 : cmd.action === 'moveDown' ? 1 : 0;
+          if (this.selectedVertex >= 0) {
+            const v = this.vertices[this.selectedVertex];
+            const ok = this.moveVertex(this.selectedVertex, { x: v.x + dx, y: v.y + dy }, true);
+            if (ok) succeed(`P${this.selectedVertex + 1} → (${v.x + dx}, ${v.y + dy})`);
+            else fail('Move blocked by boundary/dampener');
+          } else {
+            const nx = MathUtil.clamp(Math.round(this.cursorGrid.x) + dx, 0, Config.GRID_COLS);
+            const ny = MathUtil.clamp(Math.round(this.cursorGrid.y) + dy, 0, Config.GRID_ROWS);
+            this.cursorGrid.x = nx;
+            this.cursorGrid.y = ny;
+            this.hoverPeg = { x: nx, y: ny, dist: 0 };
+            this.hoverStatus = (this.vertices.length > 0 && !this.closed)
+              ? CollisionSystem.validateSegment(this.vertices[this.vertices.length - 1], this.hoverPeg, this.polePos, this.L1, this.L2, this.getActiveDampeners())
+              : CollisionSystem.isPointInReach(this.hoverPeg, this.polePos, this.L1, this.L2);
+            succeed(`Cursor → (${nx}, ${ny})`);
+          }
+          break;
+        }
+        default:
+          this.marimba.strikeNote(note, 0.8, 'user', hitRatio);
+      }
     }
 
     toggleInspectorDrawer() {
@@ -5300,6 +5614,8 @@
         btnMsPlay: id('btn-ms-play'),
         marimbaDrawer: id('marimba-drawer'),
         marimbaMiniCanvas: id('marimba-mini-canvas'),
+        drawerFeedback: id('drawer-feedback'),
+        btnDrawerCmd: id('btn-drawer-cmd'),
         btnCloseMarimba: id('btn-close-marimba'),
         btnHudMarimba: id('btn-hud-marimba'),
         btnLevelsBack: id('btn-levels-back'),
@@ -5380,6 +5696,15 @@
       click(u.btnFreeplay, () => s.startFreeplay());
       click(u.btnHudMarimba, () => s.toggleMarimbaDrawer());
       click(u.btnCloseMarimba, () => s.toggleMarimbaDrawer());
+      click(u.btnDrawerCmd, () => {
+        this.marimba.commandMode = !this.marimba.commandMode;
+        u.btnDrawerCmd.classList.toggle('active', this.marimba.commandMode);
+        u.btnDrawerCmd.textContent = this.marimba.commandMode ? 'Commands ON' : 'Jam Mode';
+        s.setDrawerFeedback(
+          this.marimba.commandMode ? 'Musical Command Mode active' : 'Free Jam Mode — tap any key to audition',
+          'ok'
+        );
+      });
       click(u.btnHudInspector, () => s.toggleInspectorDrawer());
       click(u.btnCloseInspector, () => s.toggleInspectorDrawer());
 
@@ -5620,7 +5945,12 @@
         if (hit) {
           this.miniDragging = true;
           this.miniLastNote = hit.key.note;
-          this.marimba.strikeNote(hit.key.note, 0.85, 'user', hit.hitRatio);
+          if (this.marimba.commandMode && (this.state.mode === 'PLAYING' || this.state.mode === 'FREEPLAY')) {
+            this.state.executeMarimbaCommand(hit.key.note, hit.hitRatio);
+          } else {
+            this.marimba.strikeNote(hit.key.note, 0.85, 'user', hit.hitRatio);
+            this.state.setDrawerFeedback(`♪ ${hit.key.note} (${(Config.NOTES[hit.key.note] || 440).toFixed(1)} Hz)`, 'ok');
+          }
           try { c.setPointerCapture(e.pointerId); } catch (_) {}
         }
       });
@@ -5628,7 +5958,7 @@
         const pt = toMini(e);
         const hit = this.marimba.hitTest(pt.x, pt.y, true);
         this.marimba.hoveredNote = hit ? hit.key.note : null;
-        if (this.miniDragging && hit && hit.key.note !== this.miniLastNote) {
+        if (this.miniDragging && !this.marimba.commandMode && hit && hit.key.note !== this.miniLastNote) {
           this.miniLastNote = hit.key.note;
           this.marimba.strikeNote(hit.key.note, 0.78, 'user', hit.hitRatio);
         }

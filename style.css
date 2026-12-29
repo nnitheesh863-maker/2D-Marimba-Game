@@ -551,8 +551,71 @@ html, body {
   gap: 8px;
   font-family: var(--font-mono);
   font-size: 10.5px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: var(--gold-bright);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.drawer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.drawer-cmd-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(228, 185, 92, 0.34);
+  background: rgba(16, 30, 54, 0.72);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.drawer-cmd-btn.active {
+  color: #071424;
+  background: linear-gradient(180deg, #6ef0c4, #33b891);
+  border-color: #c8ffea;
+  box-shadow: 0 0 12px rgba(72, 213, 163, 0.42);
+}
+
+.drawer-feedback {
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(5, 13, 27, 0.68);
+  border: 1px solid rgba(228, 185, 92, 0.22);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+  transition: all 0.2s ease;
+}
+
+.drawer-feedback.fb-ok {
+  color: #b4ffe4;
+  background: rgba(14, 72, 58, 0.85);
+  border-color: var(--emerald);
+}
+
+.drawer-feedback.fb-err {
+  color: #ffc8bc;
+  background: rgba(102, 28, 26, 0.85);
+  border-color: var(--coral);
+}
+
+.drawer-feedback.fb-done {
+  color: #081427;
+  background: linear-gradient(180deg, #ffe8a3, #dfb04f);
+  border-color: #fff4d4;
+  font-weight: 700;
 }
 
 #marimba-mini-canvas {
