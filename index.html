@@ -46,6 +46,9 @@
         <button id="btn-hint" class="icon-btn" title="Toggle Folio Hint (H)" aria-label="Toggle Hint">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4"/><circle cx="12" cy="17.5" r=".7" fill="currentColor"/></svg>
         </button>
+        <button id="btn-hud-marimba" class="icon-btn" title="Toggle 20-Key Marimba Drawer (K)" aria-label="Toggle Marimba Keyboard">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="7.5" y1="5" x2="7.5" y2="19"/><line x1="12" y1="5" x2="12" y2="19"/><line x1="16.5" y1="5" x2="16.5" y2="19"/><rect x="6" y="5" width="3" height="8" rx=".6" fill="currentColor"/><rect x="10.5" y="5" width="3" height="8" rx=".6" fill="currentColor"/><rect x="15" y="5" width="3" height="8" rx=".6" fill="currentColor"/></svg>
+        </button>
         <button id="btn-hud-help" class="icon-btn" title="Instructions" aria-label="Instructions">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
         </button>
@@ -80,6 +83,36 @@
         <span class="hint-badge">FOLIO NOTE</span>
         <span id="hint-text"></span>
         <button id="btn-close-hint" class="hint-close" aria-label="Close hint">&times;</button>
+      </div>
+
+      <!-- Marimba Studio Control Dock (shown in dedicated Marimba mode) -->
+      <div id="marimba-studio-bar" class="marimba-studio-bar hidden" aria-label="Marimba Studio Controls">
+        <div class="key-telemetry">
+          <span class="kt-label">SELECTED</span>
+          <strong id="ms-note">A4</strong>
+          <span id="ms-freq">440.00 Hz</span>
+          <span class="kt-sep">&bull;</span>
+          <span id="ms-wave">&lambda; 78.0 cm</span>
+        </div>
+        <div class="ms-actions">
+          <button id="btn-ms-target" class="pill-btn" title="Click keys to mark/unmark planimeter targets">Mark Targets</button>
+          <button id="btn-ms-chord" class="pill-btn">Play Chord</button>
+          <button id="btn-ms-scale" class="pill-btn">Scale Run</button>
+          <button id="btn-ms-clear" class="pill-btn">Clear Targets</button>
+          <button id="btn-ms-play" class="lab-btn lab-btn-primary ms-cta">Open Folio</button>
+        </div>
+      </div>
+
+      <!-- Integrated Mini-Marimba Drawer (toggleable during gameplay / freeplay via K) -->
+      <div id="marimba-drawer" class="marimba-drawer hidden" aria-label="Integrated Marimba Keyboard">
+        <div class="drawer-header">
+          <span class="drawer-title">
+            <span class="brand-mini-mark" aria-hidden="true"></span>
+            20-Key Rosewood Marimba · Tap to Audition · Synced with Planimeter
+          </span>
+          <button id="btn-close-marimba" class="hint-close" aria-label="Close Marimba Drawer">&times;</button>
+        </div>
+        <canvas id="marimba-mini-canvas" width="980" height="170" aria-label="Interactive Mini Marimba Keys"></canvas>
       </div>
 
       <!-- Freeplay Lab Control Dock -->
@@ -190,6 +223,12 @@
                 <span>Freeplay Lab</span>
               </button>
             </div>
+
+            <button id="btn-open-marimba" class="lab-btn lab-btn-glass btn-marimba-studio">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="7.5" y1="5" x2="7.5" y2="19"/><line x1="12" y1="5" x2="12" y2="19"/><line x1="16.5" y1="5" x2="16.5" y2="19"/><rect x="6" y="5" width="3" height="8" rx=".6" fill="currentColor"/><rect x="10.5" y="5" width="3" height="8" rx=".6" fill="currentColor"/><rect x="15" y="5" width="3" height="8" rx=".6" fill="currentColor"/></svg>
+              <span>Marimba Instrument</span>
+              <span class="btn-chip-gold">20 Keys</span>
+            </button>
           </nav>
 
           <div class="menu-footer-meta">

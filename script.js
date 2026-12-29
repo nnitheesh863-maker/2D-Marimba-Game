@@ -35,26 +35,32 @@
     SAVE_KEY: 'marimba_planimeter_save_v1',
     ROMAN: ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'],
     NOTES: Object.freeze({
-      C4: 261.63,
-      D4: 293.66,
+      C4: 261.63, 'C#4': 277.18,
+      D4: 293.66, 'D#4': 311.13,
       E4: 329.63,
-      G4: 392.00,
-      A4: 440.00,
-      C5: 523.25,
-      D5: 587.33,
+      F4: 349.23, 'F#4': 369.99,
+      G4: 392.00, 'G#4': 415.30,
+      A4: 440.00, 'A#4': 466.16,
+      B4: 493.88,
+      C5: 523.25, 'C#5': 554.37,
+      D5: 587.33, 'D#5': 622.25,
       E5: 659.25,
+      F5: 698.46, 'F#5': 739.99,
       G5: 783.99
     }),
     NOTE_COLORS: Object.freeze({
-      C4: '#8b3722',
-      D4: '#963f26',
-      E4: '#a14a2b',
-      G4: '#8c3d24',
-      A4: '#9b4829',
-      C5: '#a9542e',
-      D5: '#b25d33',
-      E5: '#8e3c23',
-      G5: '#a4502b'
+      C4: '#87331e', 'C#4': '#4c1d19',
+      D4: '#913b22', 'D#4': '#51201b',
+      E4: '#9b4326',
+      F4: '#a04929', 'F#4': '#56231d',
+      G4: '#8f3a21', 'G#4': '#4f1e19',
+      A4: '#994326', 'A#4': '#55221c',
+      B4: '#a34c2b',
+      C5: '#ac542f', 'C#5': '#5b261f',
+      D5: '#b45c33', 'D#5': '#602921',
+      E5: '#933e24',
+      F5: '#9d4728', 'F#5': '#58241d',
+      G5: '#a7502d'
     }),
     PALETTE: Object.freeze({
       navyVoid: '#040811',
@@ -755,6 +761,411 @@
   }
 
   /* -------------------------------------------------------------------
+     4b. MARIMBA INSTRUMENT — 20-Key 2-Row Concert Rosewood Keyboard
+         Independent Hit-Testing, Spring Press Dip, Damped Vibration,
+         Color Highlights, Resonators & Planimeter Integration Hooks
+     ------------------------------------------------------------------- */
+  class MarimbaInstrument {
+    constructor(audio, fx) {
+      this.audio = audio;
+      this.fx = fx;
+
+      const naturals = [
+        { note: 'C4', kbd: 'A' }, { note: 'D4', kbd: 'S' }, { note: 'E4', kbd: 'D' },
+        { note: 'F4', kbd: 'F' }, { note: 'G4', kbd: 'G' }, { note: 'A4', kbd: 'H' },
+        { note: 'B4', kbd: 'J' }, { note: 'C5', kbd: 'K' }, { note: 'D5', kbd: 'L' },
+        { note: 'E5', kbd: ';' }, { note: 'F5', kbd: "'" }, { note: 'G5', kbd: '' }
+      ];
+      const sharps = [
+        { note: 'C#4', between: 0, kbd: 'W' },
+        { note: 'D#4', between: 1, kbd: 'E' },
+        { note: 'F#4', between: 3, kbd: 'T' },
+        { note: 'G#4', between: 4, kbd: 'Y' },
+        { note: 'A#4', between: 5, kbd: 'U' },
+        { note: 'C#5', between: 7, kbd: 'O' },
+        { note: 'D#5', between: 8, kbd: 'P' },
+        { note: 'F#5', between: 10, kbd: '' }
+      ];
+
+      this.naturalCount = naturals.length;
+      this.keys = [];
+      this.keysByNote = new Map();
+      this.kbdMap = new Map();
+
+      naturals.forEach((item, idx) => {
+        const key = this.makeKey(item.note, false, idx, item.kbd, idx / (naturals.length - 1));
+        this.keys.push(key);
+        this.keysByNote.set(key.note, key);
+        if (item.kbd) this.kbdMap.set(item.kbd.toLowerCase(), key.note);
+      });
+
+      sharps.forEach(item => {
+        const pos = item.between + 0.5;
+        const key = this.makeKey(item.note, true, pos, item.kbd, item.between / (naturals.length - 1));
+        this.keys.push(key);
+        this.keysByNote.set(key.note, key);
+        if (item.kbd) this.kbdMap.set(item.kbd.toLowerCase(), key.note);
+      });
+
+      this.selectedNote = 'A4';
+      this.hoveredNote = null;
+      this.targetMode = false;
+      this.targetNotes = new Set();
+      this.litNotes = new Set();
+      this.listeners = [];
+      this.seqTimers = [];
+
+      this.studioBounds = { x: 88, y: 118, w: 1024, h: 486 };
+      this.miniBounds = { x: 14, y: 10, w: 952, h: 150 };
+      this.studioKeyRects = new Map();
+      this.miniKeyRects = new Map();
+      this.computeLayout(this.studioBounds, this.studioKeyRects, false);
+      this.computeLayout(this.miniBounds, this.miniKeyRects, true);
+    }
+
+    makeKey(note, isSharp, slot, kbd, pitchT) {
+      const freq = Config.NOTES[note] || 440;
+      const wavelengthCm = 34300 / freq;
+      return {
+        note, freq, wavelengthCm, isSharp, slot, kbd, pitchT,
+        press: 0, pressVel: 0, vibAmp: 0, vibPhase: 0,
+        glow: 0, hitAlpha: 0, hitRatio: 0.5
+      };
+    }
+
+    computeLayout(bounds, outMap, compact = false) {
+      outMap.clear();
+      const padX = compact ? 10 : 28;
+      const usableW = bounds.w - padX * 2;
+      const slotW = usableW / this.naturalCount;
+      const natGap = compact ? 4 : 8;
+      const natW = slotW - natGap;
+      const sharpW = natW * (compact ? 0.72 : 0.74);
+
+      const bottomBase = bounds.y + bounds.h - (compact ? 10 : 34);
+      const maxNatH = bounds.h * (compact ? 0.58 : 0.62);
+      const minNatH = bounds.h * (compact ? 0.36 : 0.38);
+
+      const sharpBottomBase = bounds.y + bounds.h * (compact ? 0.52 : 0.44);
+      const maxSharpH = bounds.h * (compact ? 0.42 : 0.37);
+      const minSharpH = bounds.h * (compact ? 0.31 : 0.25);
+
+      for (const k of this.keys) {
+        if (!k.isSharp) {
+          const h = MathUtil.lerp(maxNatH, minNatH, k.pitchT);
+          const x = bounds.x + padX + k.slot * slotW + natGap * 0.5;
+          const y = compact ? bounds.y + bounds.h - h - 8 : bottomBase - h * 0.88 - k.pitchT * 10;
+          outMap.set(k.note, { x, y, w: natW, h });
+        } else {
+          const h = MathUtil.lerp(maxSharpH, minSharpH, k.pitchT);
+          const centerX = bounds.x + padX + (k.slot + 0.5) * slotW;
+          const x = centerX - sharpW * 0.5;
+          const y = compact ? bounds.y + 6 : sharpBottomBase - h * 0.82 - k.pitchT * 6;
+          outMap.set(k.note, { x, y, w: sharpW, h });
+        }
+      }
+    }
+
+    onNoteStrike(cb) { this.listeners.push(cb); }
+    getKey(note) { return this.keysByNote.get(note) || null; }
+    getSelectedKey() { return this.keysByNote.get(this.selectedNote) || this.keys[0]; }
+    selectKey(note) { if (this.keysByNote.has(note)) this.selectedNote = note; }
+    setTargetNotes(notes) { this.targetNotes = new Set(notes || []); }
+    clearTargets() { this.targetNotes.clear(); }
+    setLitNotes(notes) { this.litNotes = new Set(notes || []); }
+
+    toggleTargetNote(note) {
+      if (!this.keysByNote.has(note)) return;
+      if (this.targetNotes.has(note)) this.targetNotes.delete(note);
+      else this.targetNotes.add(note);
+    }
+
+    /** Independent hit-test: raised accidental keys checked FIRST */
+    hitTest(x, y, compact = false) {
+      const map = compact ? this.miniKeyRects : this.studioKeyRects;
+      for (const isSharp of [true, false]) {
+        for (const k of this.keys) {
+          if (k.isSharp !== isSharp) continue;
+          const r = map.get(k.note);
+          if (r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+            return { key: k, rect: r, hitRatio: MathUtil.clamp((y - r.y) / r.h, 0.08, 0.92) };
+          }
+        }
+      }
+      return null;
+    }
+
+    /** Strike a key physically: sweet-spot velocity, spring dip, vibration, audio & listeners */
+    strikeNote(note, velocity = 0.8, source = 'user', hitRatio = 0.5) {
+      const k = this.keysByNote.get(note);
+      if (!k) return;
+
+      const sweetSpot = 1 - Math.abs(hitRatio - 0.5) * 1.15;
+      const effVel = MathUtil.clamp(velocity * (0.68 + sweetSpot * 0.42), 0.22, 1.0);
+
+      k.pressVel += 12 * effVel;
+      k.press = Math.min(1.0, k.press + 0.36 * effVel);
+      k.vibAmp = Math.min(1.45, Math.max(k.vibAmp, effVel * 1.15));
+      k.glow = Math.min(1.4, Math.max(k.glow, effVel * 1.1));
+      k.hitAlpha = 1.0;
+      k.hitRatio = hitRatio;
+
+      if (source === 'user') {
+        this.selectedNote = note;
+        this.audio.playNote(note, 0.58 * effVel);
+      }
+      this.fx.waveEnergy = Math.min(1.8, this.fx.waveEnergy + 0.55 * effVel);
+
+      for (const cb of this.listeners) {
+        cb({ note, freq: k.freq, velocity: effVel, source, key: k });
+      }
+    }
+
+    playSequence(notes, spacingMs = 105) {
+      this.cancelSequences();
+      notes.forEach((n, idx) => {
+        const t = setTimeout(() => this.strikeNote(n, 0.84, 'user', 0.5), idx * spacingMs);
+        this.seqTimers.push(t);
+      });
+    }
+
+    playChord(notes = null) {
+      const list = (notes && notes.length) ? notes :
+        (this.targetNotes.size > 0 ? [...this.targetNotes] : ['C4', 'E4', 'G4', 'B4', 'C5']);
+      list.sort((a, b) => (Config.NOTES[a] || 0) - (Config.NOTES[b] || 0));
+      this.playSequence(list, 80);
+    }
+
+    playScaleRun() {
+      const scale = this.keys.filter(k => !k.isSharp).map(k => k.note);
+      this.playSequence(scale, 90);
+    }
+
+    cancelSequences() {
+      while (this.seqTimers.length) clearTimeout(this.seqTimers.pop());
+    }
+
+    update(dt) {
+      for (const k of this.keys) {
+        const force = -k.press * 170 - k.pressVel * 14.5;
+        k.pressVel += force * dt;
+        k.press = MathUtil.clamp(k.press + k.pressVel * dt, -0.25, 1.15);
+        if (Math.abs(k.press) < 0.002 && Math.abs(k.pressVel) < 0.01) {
+          k.press = 0; k.pressVel = 0;
+        }
+        const vibFreq = 36 + k.pitchT * 26;
+        k.vibPhase += dt * vibFreq;
+        k.vibAmp *= Math.pow(0.09, dt);
+        if (k.vibAmp < 0.005) k.vibAmp = 0;
+        k.glow *= Math.pow(0.14, dt);
+        if (k.glow < 0.005) k.glow = 0;
+        k.hitAlpha = Math.max(0, k.hitAlpha - dt * 2.4);
+      }
+    }
+
+    render(ctx, time, opts = {}) {
+      const compact = !!opts.compact;
+      const bounds = compact ? this.miniBounds : this.studioBounds;
+      const map = compact ? this.miniKeyRects : this.studioKeyRects;
+      const showKbdHints = !compact && opts.showKbd !== false;
+
+      ctx.save();
+      const railGrad = ctx.createLinearGradient(bounds.x, bounds.y, bounds.x, bounds.y + bounds.h);
+      railGrad.addColorStop(0, compact ? '#0b182e' : '#0f203b');
+      railGrad.addColorStop(1, compact ? '#050c19' : '#060f1e');
+      ctx.fillStyle = railGrad;
+      this.roundRect(ctx, bounds.x, bounds.y, bounds.w, bounds.h, compact ? 10 : 18);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.42)';
+      ctx.lineWidth = compact ? 1.2 : 2;
+      ctx.stroke();
+
+      if (!compact) {
+        for (const k of this.keys) {
+          if (k.isSharp) continue;
+          const r = map.get(k.note);
+          const tubeH = MathUtil.lerp(132, 34, k.pitchT);
+          const tubeX = r.x + r.w * 0.24;
+          const tubeW = r.w * 0.52;
+          const tubeY = r.y + r.h * 0.78;
+          const tg = ctx.createLinearGradient(tubeX, 0, tubeX + tubeW, 0);
+          tg.addColorStop(0, '#5d4217');
+          tg.addColorStop(0.35, '#e2b75b');
+          tg.addColorStop(0.7, '#b4822e');
+          tg.addColorStop(1, '#4b3311');
+          ctx.fillStyle = tg;
+          ctx.globalAlpha = 0.72 + k.glow * 0.28;
+          this.roundRect(ctx, tubeX, tubeY, tubeW, tubeH, tubeW * 0.42);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          if (k.glow > 0.04) {
+            ctx.fillStyle = `rgba(255, 224, 132, ${k.glow * 0.42})`;
+            ctx.beginPath();
+            ctx.ellipse(r.x + r.w * 0.5, tubeY + tubeH - 3, tubeW * 0.44, 5, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      const railY1 = bounds.y + bounds.h * (compact ? 0.64 : 0.34);
+      const railY2 = bounds.y + bounds.h * (compact ? 0.84 : 0.72);
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.24)';
+      ctx.lineWidth = compact ? 1.5 : 3;
+      ctx.beginPath();
+      ctx.moveTo(bounds.x + 14, railY1); ctx.lineTo(bounds.x + bounds.w - 14, railY1);
+      ctx.moveTo(bounds.x + 14, railY2); ctx.lineTo(bounds.x + bounds.w - 14, railY2);
+      ctx.stroke();
+      ctx.restore();
+
+      for (const isSharp of [false, true]) {
+        for (const k of this.keys) {
+          if (k.isSharp !== isSharp) continue;
+          const r = map.get(k.note);
+          if (r) this.drawSingleBar(ctx, k, r, time, compact, showKbdHints);
+        }
+      }
+
+      if (!compact) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(242, 207, 120, 0.72)';
+        ctx.font = '700 10.5px ui-monospace, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('CONCERT ROSEWOOD MARIMBA  ·  C4 – G5  (20-BAR CHROMATIC MANUAL)', bounds.x + bounds.w * 0.5, bounds.y - 16);
+        ctx.restore();
+      }
+    }
+
+    drawSingleBar(ctx, k, r, time, compact, showKbdHints) {
+      const dip = k.press * (compact ? 4.5 : 9);
+      const vibX = Math.sin(k.vibPhase) * k.vibAmp * (compact ? 1.4 : 2.8);
+      const x = r.x + vibX;
+      const y = r.y + dip;
+      const w = r.w;
+      const h = r.h;
+
+      const isHover = this.hoveredNote === k.note;
+      const isSelected = !compact && this.selectedNote === k.note;
+      const isTarget = this.targetNotes.has(k.note);
+      const isLit = this.litNotes.has(k.note);
+
+      ctx.save();
+      ctx.shadowColor = k.isSharp ? 'rgba(0, 3, 10, 0.78)' : 'rgba(0, 4, 14, 0.58)';
+      ctx.shadowBlur = k.isSharp ? (compact ? 8 : 20) : (compact ? 5 : 12);
+      ctx.shadowOffsetY = Math.max(1, (k.isSharp ? (compact ? 4 : 9) : (compact ? 2 : 5)) - dip * 0.55);
+
+      if (k.glow > 0.05 || isLit) {
+        ctx.shadowColor = isLit ? 'rgba(72, 213, 163, 0.85)' : 'rgba(255, 214, 108, 0.85)';
+        ctx.shadowBlur = (compact ? 12 : 24) + k.glow * 16;
+      }
+
+      const base = Config.NOTE_COLORS[k.note] || '#8b3722';
+      const grad = ctx.createLinearGradient(x, y, x, y + h);
+      if (isLit) {
+        grad.addColorStop(0, '#c87f3d'); grad.addColorStop(0.55, '#9d532a'); grad.addColorStop(1, '#632c14');
+      } else if (k.glow > 0.15) {
+        grad.addColorStop(0, '#d67d46'); grad.addColorStop(0.5, base); grad.addColorStop(1, '#4c1e12');
+      } else if (k.isSharp) {
+        grad.addColorStop(0, '#6c2c24'); grad.addColorStop(0.55, base); grad.addColorStop(1, '#2a0f0e');
+      } else {
+        grad.addColorStop(0, '#b55633'); grad.addColorStop(0.5, base); grad.addColorStop(1, '#4c1d13');
+      }
+      ctx.fillStyle = grad;
+      this.roundRect(ctx, x, y, w, h, compact ? 5 : 9);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      this.roundRect(ctx, x, y, w, h, compact ? 5 : 9);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(255, 224, 180, 0.11)';
+      ctx.lineWidth = 1;
+      const lines = compact ? 2 : 4;
+      for (let i = 1; i <= lines; i++) {
+        const lx = x + (w * i) / (lines + 1);
+        ctx.beginPath();
+        ctx.moveTo(lx, y);
+        ctx.quadraticCurveTo(lx + (i % 2 ? 2.5 : -2.5), y + h * 0.5, lx, y + h);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(255, 236, 198, 0.14)';
+      ctx.fillRect(x, y, w, compact ? 3 : 6);
+      if (k.hitAlpha > 0.02) {
+        const hy = y + h * k.hitRatio;
+        const hr = (1 - k.hitAlpha) * Math.max(w * 0.72, 24) + 6;
+        ctx.fillStyle = `rgba(255, 236, 168, ${k.hitAlpha * 0.48})`;
+        ctx.beginPath();
+        ctx.arc(x + w * 0.5, hy, hr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.save();
+      let stroke = k.isSharp ? 'rgba(228, 185, 92, 0.38)' : 'rgba(228, 185, 92, 0.5)';
+      let lw = compact ? 1.2 : 1.7;
+      if (isLit) { stroke = '#88ffd2'; lw = compact ? 2.2 : 3; }
+      else if (isSelected) { stroke = '#4fd1c5'; lw = 2.8; }
+      else if (isHover) { stroke = '#ffe8a8'; lw = compact ? 2 : 2.6; }
+      else if (isTarget) {
+        const p = 0.5 + Math.sin(time * 4 + k.slot) * 0.5;
+        stroke = `rgba(255, 224, 128, ${0.65 + p * 0.35})`;
+        lw = compact ? 2 : 2.5;
+      }
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      this.roundRect(ctx, x, y, w, h, compact ? 5 : 9);
+      ctx.stroke();
+
+      const pinR = compact ? 1.8 : 3.2;
+      for (const frac of [0.224, 0.776]) {
+        const py = y + h * frac;
+        ctx.fillStyle = '#e8c166';
+        ctx.beginPath();
+        ctx.arc(x + w * 0.5, py, pinR, 0, Math.PI * 2);
+        ctx.fill();
+        if (!compact) {
+          ctx.strokeStyle = '#3f270c';
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        }
+      }
+
+      ctx.fillStyle = (isLit || k.glow > 0.25) ? '#fff9e6' : 'rgba(255, 240, 210, 0.9)';
+      ctx.font = compact
+        ? `700 ${k.isSharp ? 8.5 : 10}px ui-monospace, Consolas, monospace`
+        : `700 ${k.isSharp ? 11.5 : 14}px Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(k.note, x + w * 0.5, y + h * 0.54);
+
+      if (showKbdHints && k.kbd) {
+        ctx.fillStyle = 'rgba(228, 185, 92, 0.62)';
+        ctx.font = '600 10px ui-monospace, Consolas, monospace';
+        ctx.fillText(k.kbd, x + w * 0.5, y + h * 0.88);
+      }
+
+      if (isTarget) {
+        const p = 0.5 + Math.sin(time * 4.5 + k.slot) * 0.5;
+        ctx.fillStyle = isLit ? '#68f5be' : `rgba(255, 224, 128, ${0.7 + p * 0.3})`;
+        ctx.beginPath();
+        ctx.arc(x + w * 0.5, y + (compact ? 6 : 11), compact ? 2.8 : 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    roundRect(ctx, x, y, w, h, r) {
+      const rad = Math.min(r, w * 0.5, h * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(x + rad, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rad);
+      ctx.arcTo(x + w, y + h, x, y + h, rad);
+      ctx.arcTo(x, y + h, x, y, rad);
+      ctx.arcTo(x, y, x + w, y, rad);
+      ctx.closePath();
+    }
+  }
+
+  /* -------------------------------------------------------------------
      5. LEVEL LIBRARY — 10 Handcrafted Verified Levels + Freeplay
      ------------------------------------------------------------------- */
   const LevelLibrary = Object.freeze([
@@ -1284,6 +1695,33 @@
       this.setMode(this.returnMode || 'MENU');
     }
 
+    openMarimbaStudio() {
+      if (this.marimba) {
+        this.marimba.setTargetNotes(this.level && this.level.bars ? this.level.bars.map(b => b.note) : []);
+      }
+      this.setMode('MARIMBA');
+      this.syncMarimbaTelemetry();
+      this.ui.footerStatus.textContent = 'Marimba Studio: Click or glissando across any rosewood key · Right-click to mark target.';
+    }
+
+    toggleMarimbaDrawer() {
+      if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
+      const d = this.ui.marimbaDrawer;
+      if (!d) return;
+      const willOpen = d.classList.contains('hidden');
+      d.classList.toggle('hidden', !willOpen);
+      if (this.ui.btnHudMarimba) this.ui.btnHudMarimba.classList.toggle('active', willOpen);
+    }
+
+    syncMarimbaTelemetry() {
+      if (!this.marimba) return;
+      const k = this.marimba.getSelectedKey();
+      if (!k) return;
+      if (this.ui.msNote) this.ui.msNote.textContent = k.note;
+      if (this.ui.msFreq) this.ui.msFreq.textContent = `${k.freq.toFixed(2)} Hz`;
+      if (this.ui.msWave) this.ui.msWave.textContent = `λ ${k.wavelengthCm.toFixed(1)} cm`;
+    }
+
     setMode(newMode) {
       if (newMode !== 'LEVEL_COMPLETE') {
         this.cancelPendingWin();
@@ -1297,11 +1735,21 @@
         newMode === 'LEVEL_SELECT' ||
         newMode === 'INSTRUCTIONS' ||
         newMode === 'SETTINGS';
-      const showBoardHud = newMode === 'PLAYING' || newMode === 'FREEPLAY' || newMode === 'PAUSED' || newMode === 'LEVEL_COMPLETE';
+      const showBoardHud =
+        newMode === 'PLAYING' ||
+        newMode === 'FREEPLAY' ||
+        newMode === 'PAUSED' ||
+        newMode === 'LEVEL_COMPLETE' ||
+        newMode === 'MARIMBA';
 
       s.hudTop.classList.toggle('hidden', !showBoardHud);
       s.hudBottom.classList.toggle('hidden', !showBoardHud);
       if (s.cameraDock) s.cameraDock.classList.toggle('hidden', newMode !== 'PLAYING' && newMode !== 'FREEPLAY');
+      if (s.marimbaStudioBar) s.marimbaStudioBar.classList.toggle('hidden', newMode !== 'MARIMBA');
+      if (s.marimbaDrawer && newMode !== 'PLAYING' && newMode !== 'FREEPLAY') {
+        s.marimbaDrawer.classList.add('hidden');
+        if (s.btnHudMarimba) s.btnHudMarimba.classList.remove('active');
+      }
       s.freeplayBar.classList.toggle('hidden', newMode !== 'FREEPLAY');
       s.overlayMenu.classList.toggle('hidden', newMode !== 'MENU');
       s.overlayLevels.classList.toggle('hidden', newMode !== 'LEVEL_SELECT');
@@ -1344,6 +1792,10 @@
       this.cancelPendingWin();
       this.fx.reset();
       if (this.onResetView) this.onResetView();
+      if (this.marimba) {
+        this.marimba.setTargetNotes(this.level.bars.map(b => b.note));
+        this.marimba.setLitNotes([]);
+      }
       this.ui.hintBanner.classList.add('hidden');
       this.setMode('PLAYING');
       this.ui.footerStatus.textContent =
@@ -1373,6 +1825,10 @@
       this.movingPoleMode = false;
       this.fx.reset();
       if (this.onResetView) this.onResetView();
+      if (this.marimba) {
+        this.marimba.setTargetNotes([]);
+        this.marimba.setLitNotes([]);
+      }
       this.ui.hintBanner.classList.add('hidden');
       this.setMode('FREEPLAY');
       this.ui.footerStatus.textContent = 'Freeplay: Tap rosewood bars to jam, or trace loops to measure area.';
@@ -1505,6 +1961,7 @@
             const b = bars.find(x => x.id === id);
             if (b) {
               this.audio.playNote(b.note, 0.52);
+              if (this.marimba) this.marimba.strikeNote(b.note, 0.78, 'planimeter', 0.5);
               this.fx.triggerBarVibration(b.id, 1.15);
               this.fx.spawnRipple(b.x, b.y, '#f6d88a', 1.15);
               this.fx.spawnSparks(b.x, b.y, 10, '#f6d88a');
@@ -1514,6 +1971,13 @@
         }
       }
       this.activeBars = next;
+      if (this.marimba) {
+        const litNotes = [...next].map(id => {
+          const found = bars.find(x => x.id === id);
+          return found ? found.note : null;
+        }).filter(Boolean);
+        this.marimba.setLitNotes(litNotes);
+      }
     }
 
     handlePegClick(peg) {
@@ -1640,6 +2104,11 @@
         // Play victorious chord arpeggio!
         const notes = requiredBars.map(b => b.note);
         this.audio.playVictoryChord(notes);
+        if (this.marimba) {
+          notes.forEach((n, i) => {
+            setTimeout(() => this.marimba.strikeNote(n, 0.88, 'planimeter', 0.5), i * 95);
+          });
+        }
         for (const b of requiredBars) {
           this.fx.triggerBarVibration(b.id, 1.55);
           this.fx.spawnRipple(b.x, b.y, '#f6d88a', 1.8);
@@ -1915,6 +2384,29 @@
 
       this.canvas.addEventListener('pointerdown', e => {
         const st = this.state;
+        // Full-size interactive 20-key Marimba Studio click / target mark
+        if (st.mode === 'MARIMBA' && st.marimba) {
+          st.audio.unlock();
+          const sp = this.screenPos(e.clientX, e.clientY);
+          const s = this.camera.baseScale;
+          const wx = (sp.x - (this.camera.viewW - Config.WORLD_W * s) * 0.5) / s;
+          const wy = (sp.y - (this.camera.viewH - Config.WORLD_H * s) * 0.5) / s;
+          const hit = st.marimba.hitTest(wx, wy, false);
+          if (hit) {
+            if (e.button === 2 || st.marimba.targetMode) {
+              st.marimba.toggleTargetNote(hit.key.note);
+              st.marimba.selectKey(hit.key.note);
+              st.marimba.strikeNote(hit.key.note, 0.72, 'user', hit.hitRatio);
+            } else {
+              st.marimba.strikeNote(hit.key.note, 0.9, 'user', hit.hitRatio);
+              this.lastMarimbaNote = hit.key.note;
+              st.isDragging = true;
+            }
+            st.syncMarimbaTelemetry();
+            st.fx.spawnRipple(worldToGrid(wx, wy).x, worldToGrid(wx, wy).y, '#ffe6a3', 0.85);
+          }
+          return;
+        }
         if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
         st.audio.unlock();
 
@@ -1999,6 +2491,23 @@
         const st = this.state;
         const sp = this.screenPos(e.clientX, e.clientY);
 
+        // Hover & glissando sweep across full-size Marimba Studio
+        if (st.mode === 'MARIMBA' && st.marimba) {
+          const s = this.camera.baseScale;
+          const wx = (sp.x - (this.camera.viewW - Config.WORLD_W * s) * 0.5) / s;
+          const wy = (sp.y - (this.camera.viewH - Config.WORLD_H * s) * 0.5) / s;
+          const hit = st.marimba.hitTest(wx, wy, false);
+          st.marimba.hoveredNote = hit ? hit.key.note : null;
+          this.canvas.style.cursor = hit ? 'pointer' : 'default';
+          if (st.isDragging && hit && hit.key.note !== this.lastMarimbaNote) {
+            this.lastMarimbaNote = hit.key.note;
+            st.marimba.strikeNote(hit.key.note, 0.8, 'user', hit.hitRatio);
+            st.syncMarimbaTelemetry();
+          }
+          return;
+        }
+        this.canvas.style.cursor = '';
+
         // Two-finger pinch-to-zoom on touch screens
         if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
           this.activeTouches.set(e.pointerId, sp);
@@ -2050,6 +2559,7 @@
         }
         this.state.isDragging = false;
         this.draggedLastPegKey = null;
+        this.lastMarimbaNote = null;
       };
       this.canvas.addEventListener('pointerup', endDrag);
       this.canvas.addEventListener('pointercancel', endDrag);
@@ -2071,7 +2581,22 @@
           }
           return;
         }
+        if (st.mode === 'MARIMBA' && st.marimba) {
+          const kbdNote = st.marimba.kbdMap.get(key);
+          if (kbdNote && !e.repeat) {
+            e.preventDefault();
+            st.marimba.strikeNote(kbdNote, 0.88, 'user', 0.5);
+            if (st.marimba.targetMode) st.marimba.toggleTargetNote(kbdNote);
+            st.syncMarimbaTelemetry();
+          }
+          return;
+        }
         if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
+
+        if (key === 'k') {
+          st.toggleMarimbaDrawer();
+          return;
+        }
 
         if (key === 'z' || key === 'backspace') {
           e.preventDefault();
@@ -2905,6 +3430,20 @@
           (this.viewH - Config.WORLD_H * s) * 0.5 + shake.y * s
         );
         ctx.scale(s, s);
+      } else if (this.state.mode === 'MARIMBA') {
+        const s = this.camera.baseScale;
+        ctx.translate(
+          (this.viewW - Config.WORLD_W * s) * 0.5 + shake.x * s,
+          (this.viewH - Config.WORLD_H * s) * 0.5 + shake.y * s
+        );
+        ctx.scale(s, s);
+        this.drawLabBackground(ctx, Config.WORLD_W, Config.WORLD_H);
+        const mb = this.state.marimba.studioBounds;
+        this.drawLiveOscilloscope(ctx, mb.x, mb.y - 34, mb.w, mb.h + 50);
+        this.state.marimba.render(ctx, time, { compact: false, showKbd: true });
+        this.renderFX(ctx);
+        ctx.restore();
+        return;
       } else {
         this.camera.applyTransform(ctx, shake.x, shake.y);
       }
@@ -3860,10 +4399,17 @@
       this.ui = this.collectUI();
       this.audio = new AudioEngine();
       this.fx = new FXSystem();
+      this.marimba = new MarimbaInstrument(this.audio, this.fx);
       this.camera = new Camera2D(Config.WORLD_W, Config.WORLD_H);
       this.state = new GameStateManager(this.audio, this.fx, this.ui);
+      this.state.marimba = this.marimba;
       this.renderer = new RenderingSystem(this.ui.canvas, this.state, this.fx, this.camera);
       this.input = new InputController(this.ui.canvas, this.state, this.renderer, this.camera);
+      this.miniCanvas = this.ui.marimbaMiniCanvas;
+      this.miniCtx = this.miniCanvas ? this.miniCanvas.getContext('2d') : null;
+      this.miniDragging = false;
+      this.miniLastNote = null;
+      this.bindMiniMarimbaEvents();
       this.state.onResetView = () => {
         this.camera.reset();
         this.input.setPanMode(false);
@@ -3942,7 +4488,21 @@
         btnOpenLevels: id('btn-open-levels'),
         btnOpenInstructions: id('btn-open-instructions'),
         btnOpenSettings: id('btn-open-settings'),
+        btnOpenMarimba: id('btn-open-marimba'),
         btnFreeplay: id('btn-freeplay'),
+        marimbaStudioBar: id('marimba-studio-bar'),
+        msNote: id('ms-note'),
+        msFreq: id('ms-freq'),
+        msWave: id('ms-wave'),
+        btnMsTarget: id('btn-ms-target'),
+        btnMsChord: id('btn-ms-chord'),
+        btnMsScale: id('btn-ms-scale'),
+        btnMsClear: id('btn-ms-clear'),
+        btnMsPlay: id('btn-ms-play'),
+        marimbaDrawer: id('marimba-drawer'),
+        marimbaMiniCanvas: id('marimba-mini-canvas'),
+        btnCloseMarimba: id('btn-close-marimba'),
+        btnHudMarimba: id('btn-hud-marimba'),
         btnLevelsBack: id('btn-levels-back'),
         btnInstructionsBack: id('btn-instructions-back'),
         btnInstructionsPlay: id('btn-instructions-play'),
@@ -3994,7 +4554,20 @@
       click(u.btnOpenLevels, () => s.openOverlay('LEVEL_SELECT'));
       click(u.btnOpenInstructions, () => s.openOverlay('INSTRUCTIONS'));
       click(u.btnOpenSettings, () => s.openOverlay('SETTINGS'));
+      click(u.btnOpenMarimba, () => s.openMarimbaStudio());
       click(u.btnFreeplay, () => s.startFreeplay());
+      click(u.btnHudMarimba, () => s.toggleMarimbaDrawer());
+      click(u.btnCloseMarimba, () => s.toggleMarimbaDrawer());
+
+      // Marimba Studio Controls
+      click(u.btnMsTarget, () => {
+        this.marimba.targetMode = !this.marimba.targetMode;
+        u.btnMsTarget.classList.toggle('active', this.marimba.targetMode);
+      });
+      click(u.btnMsChord, () => this.marimba.playChord());
+      click(u.btnMsScale, () => this.marimba.playScaleRun());
+      click(u.btnMsClear, () => this.marimba.clearTargets());
+      click(u.btnMsPlay, () => s.startLevel(s.getNextPlayableIndex()));
       click(u.btnLevelsBack, () => s.closeOverlay());
 
       // Instructions & Settings Overlays
@@ -4133,6 +4706,45 @@
       click(u.btnCamReset, () => this.camera.reset());
     }
 
+    bindMiniMarimbaEvents() {
+      const c = this.miniCanvas;
+      if (!c) return;
+      const toMini = e => {
+        const r = c.getBoundingClientRect();
+        return {
+          x: ((e.clientX - r.left) / Math.max(1, r.width)) * c.width,
+          y: ((e.clientY - r.top) / Math.max(1, r.height)) * c.height
+        };
+      };
+      c.addEventListener('pointerdown', e => {
+        this.audio.unlock();
+        const pt = toMini(e);
+        const hit = this.marimba.hitTest(pt.x, pt.y, true);
+        if (hit) {
+          this.miniDragging = true;
+          this.miniLastNote = hit.key.note;
+          this.marimba.strikeNote(hit.key.note, 0.85, 'user', hit.hitRatio);
+          try { c.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+      });
+      c.addEventListener('pointermove', e => {
+        const pt = toMini(e);
+        const hit = this.marimba.hitTest(pt.x, pt.y, true);
+        this.marimba.hoveredNote = hit ? hit.key.note : null;
+        if (this.miniDragging && hit && hit.key.note !== this.miniLastNote) {
+          this.miniLastNote = hit.key.note;
+          this.marimba.strikeNote(hit.key.note, 0.78, 'user', hit.hitRatio);
+        }
+      });
+      const stopMini = () => {
+        this.miniDragging = false;
+        this.miniLastNote = null;
+      };
+      c.addEventListener('pointerup', stopMini);
+      c.addEventListener('pointercancel', stopMini);
+      c.addEventListener('pointerleave', () => { this.marimba.hoveredNote = null; });
+    }
+
     computeAmbientDemo() {
       const p = this.demoPath;
       const t = (this.elapsed * 0.14) % 1;
@@ -4164,6 +4776,7 @@
       if (this.state.mode !== 'PAUSED') {
         this.state.update(dt);
         this.fx.update(dt);
+        this.marimba.update(dt);
         this.camera.update(dt, !!this.state.save.reducedMotion);
         if (this.ui.btnZoomReadout) {
           this.ui.btnZoomReadout.textContent = `${Math.round(this.camera.zoom * 100)}%`;
@@ -4182,6 +4795,12 @@
         ? this.computeAmbientDemo()
         : null;
       this.renderer.render(this.elapsed, ambient);
+
+      // Render synced interactive 20-key mini-marimba drawer when open
+      if (this.miniCtx && this.ui.marimbaDrawer && !this.ui.marimbaDrawer.classList.contains('hidden')) {
+        this.miniCtx.clearRect(0, 0, this.miniCanvas.width, this.miniCanvas.height);
+        this.marimba.render(this.miniCtx, this.elapsed, { compact: true, showKbd: false });
+      }
 
       requestAnimationFrame(ts => this.loop(ts));
     }
