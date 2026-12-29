@@ -691,19 +691,78 @@
       </section>
 
       <!-- =========================================================
-           OVERLAY: ATTEMPTS EXHAUSTED (Limited-Attempt Retry)
+           OVERLAY: GAME OVER (Attempts / Timeout / Measurement Fail)
            ========================================================= -->
-      <section id="overlay-failed" class="overlay-screen hidden" aria-label="Out of Attempts">
+      <section id="overlay-failed" class="overlay-screen hidden" aria-label="Game Over">
         <div class="glass-card panel-compact">
           <div class="card-corner tl" aria-hidden="true"></div>
           <div class="card-corner tr" aria-hidden="true"></div>
-          <div class="complete-eyebrow fail-eyebrow">CALIBRATION EXHAUSTED</div>
-          <h2 id="fail-title" class="center-heading">Out of Attempts</h2>
+          <div id="fail-eyebrow" class="complete-eyebrow fail-eyebrow">CALIBRATION EXHAUSTED</div>
+          <h2 id="fail-title" class="center-heading">Game Over</h2>
           <p id="fail-note" class="panel-note">You reached the attempt limit on this advanced challenge. Adjust your planimeter route and try again!</p>
+          <div class="fail-stats">
+            <div class="stat-box">
+              <span class="stat-label">Last Area</span>
+              <strong id="fail-stat-area">—</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Time</span>
+              <strong id="fail-stat-time">0:00</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Mistakes</span>
+              <strong id="fail-stat-mistakes">0</strong>
+            </div>
+          </div>
           <div class="stack-actions">
             <button id="btn-fail-retry" class="lab-btn lab-btn-primary">Retry Challenge</button>
             <button id="btn-fail-levels" class="lab-btn lab-btn-glass">Level Selection</button>
             <button id="btn-fail-menu" class="lab-btn lab-btn-ghost">Main Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           OVERLAY: FINAL VICTORY (All Folios Harmonized)
+           ========================================================= -->
+      <section id="overlay-final-victory" class="overlay-screen hidden" aria-label="Final Victory">
+        <div class="glass-card panel-compact complete-card final-victory-card">
+          <div class="card-corner tl" aria-hidden="true"></div>
+          <div class="card-corner tr" aria-hidden="true"></div>
+          <div class="fv-crest" aria-hidden="true">♛</div>
+          <div class="complete-eyebrow">GRAND CONCERTO COMPLETE</div>
+          <h2 class="center-heading">Final Victory</h2>
+          <p class="panel-note fv-note">Every geometric folio and acoustic resonance bar in the laboratory has been mastered.</p>
+          <div id="fv-stars" class="complete-stars" aria-label="Final Folio Stars"></div>
+          <div class="score-banner">
+            <span class="sb-label">CAMPAIGN CUMULATIVE SCORE</span>
+            <strong id="fv-total-score">15,000</strong>
+            <span id="fv-run-summary" class="sb-break">Final Folio: +1,850 · Grade S+</span>
+          </div>
+          <div class="complete-stats">
+            <div class="stat-box">
+              <span class="stat-label">Total Stars</span>
+              <strong id="fv-total-stars">30 / 30</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Folios Cleared</span>
+              <strong id="fv-cleared">10 / 10</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Avg Accuracy</span>
+              <strong id="fv-avg-acc">100%</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Achievements</span>
+              <strong id="fv-ach">10 / 10</strong>
+            </div>
+          </div>
+          <div class="stack-actions">
+            <button id="btn-fv-replay" class="lab-btn lab-btn-primary">Play Again (Folio I)</button>
+            <div class="menu-sub-actions">
+              <button id="btn-fv-levels" class="lab-btn lab-btn-glass">Level Selection</button>
+              <button id="btn-fv-menu" class="lab-btn lab-btn-glass">Main Menu</button>
+            </div>
           </div>
         </div>
       </section>

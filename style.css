@@ -282,6 +282,53 @@ html, body {
   color: var(--teal);
 }
 
+.gauge-timer.timer-warn {
+  border-color: rgba(242, 207, 120, 0.58);
+}
+.gauge-timer.timer-warn strong { color: #ffe59e; }
+
+.gauge-timer.timer-crit {
+  border-color: rgba(232, 122, 100, 0.72);
+  background: rgba(84, 22, 24, 0.62);
+  animation: unlockPulse 1s ease-in-out infinite;
+}
+.gauge-timer.timer-crit strong { color: #ff9c8a; }
+
+.mc-timer.timer-warn { color: #ffe59e; border-color: rgba(242, 207, 120, 0.5); }
+.mc-timer.timer-crit { color: #ff9c8a; border-color: rgba(232, 122, 100, 0.65); }
+
+.fail-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.final-victory-card {
+  border-color: rgba(255, 224, 140, 0.55);
+  box-shadow: 0 24px 64px rgba(0, 4, 14, 0.75), 0 0 42px rgba(242, 207, 120, 0.22);
+}
+
+.fv-crest {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 8px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  background: linear-gradient(145deg, rgba(242, 207, 120, 0.34), rgba(135, 92, 24, 0.45));
+  border: 1.5px solid rgba(255, 228, 152, 0.78);
+  color: #fff3c4;
+  box-shadow: 0 0 24px rgba(242, 207, 120, 0.38);
+  animation: unlockPulse 2s ease-in-out infinite;
+}
+
+.fv-note {
+  margin-bottom: 10px;
+}
+
 .gauge.acc-good {
   border-color: rgba(72, 213, 163, 0.5);
 }

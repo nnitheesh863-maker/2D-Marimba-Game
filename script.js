@@ -2889,9 +2889,10 @@
     }
 
     setMode(newMode) {
-      if (newMode !== 'LEVEL_COMPLETE') {
+      if (newMode !== 'LEVEL_COMPLETE' && newMode !== 'FINAL_VICTORY') {
         this.cancelPendingWin();
       }
+      if (this.marimba) this.marimba.cancelSequences();
       this.prevMode = this.mode;
       this.mode = newMode;
 
@@ -2906,6 +2907,9 @@
         newMode === 'FREEPLAY' ||
         newMode === 'PAUSED' ||
         newMode === 'LEVEL_COMPLETE' ||
+        newMode === 'FINAL_VICTORY' ||
+        newMode === 'GAME_OVER' ||
+        newMode === 'FAILED' ||
         newMode === 'MARIMBA';
 
       s.hudTop.classList.toggle('hidden', !showBoardHud);
@@ -2932,7 +2936,8 @@
       s.overlayInstructions.classList.toggle('hidden', newMode !== 'INSTRUCTIONS');
       s.overlaySettings.classList.toggle('hidden', newMode !== 'SETTINGS');
       s.overlayPause.classList.toggle('hidden', newMode !== 'PAUSED');
-      if (s.overlayFailed) s.overlayFailed.classList.toggle('hidden', newMode !== 'FAILED');
+      if (s.overlayFailed) s.overlayFailed.classList.toggle('hidden', newMode !== 'GAME_OVER' && newMode !== 'FAILED');
+      if (s.overlayFinalVictory) s.overlayFinalVictory.classList.toggle('hidden', newMode !== 'FINAL_VICTORY');
       s.overlayComplete.classList.toggle('hidden', newMode !== 'LEVEL_COMPLETE');
 
       // Sync visual states of HUD pause/resume, help, and settings controls
@@ -3008,6 +3013,7 @@
       this.maxAttempts = typeof this.baseLevel.maxAttempts === 'number' ? this.baseLevel.maxAttempts : 0;
       this.attemptsLeft = this.maxAttempts;
       this._lastAttKey = '';
+      this.lastFailReason = '';
       this.motionTime = 0;
       this.level = this.instantiatePhase(this.baseLevel, 0);
       this.poleIndex = this.level.defaultPole || 0;
@@ -3029,6 +3035,8 @@
         cancelAnimationFrame(this.scoreAnimRaf);
         this.scoreAnimRaf = null;
       }
+      if (this.ui.gaugeTimer) this.ui.gaugeTimer.classList.remove('timer-warn', 'timer-crit');
+      if (this.ui.mcTimer) this.ui.mcTimer.classList.remove('timer-warn', 'timer-crit');
       this.tutorialActive = (this.level.id === 1);
       this.tutorialStep = 0;
       this.tutorialDismissed = false;
@@ -3303,6 +3311,38 @@
       const phases = this.totalPhases || 1;
       const perim = (this.level && this.level.parPerimeter) ? this.level.parPerimeter : 14;
       return Math.round(phases > 1 ? 90 : 28 + perim * 1.4);
+    }
+
+    getLevelTimeLimit() {
+      if (this.mode !== 'PLAYING' || !this.baseLevel || this.baseLevel.id === 1) return 0;
+      if (typeof this.baseLevel.timeLimitSec === 'number') return this.baseLevel.timeLimitSec;
+      const phases = this.totalPhases || 1;
+      const perim = (this.level && this.level.parPerimeter) ? this.level.parPerimeter : 14;
+      return phases > 1 ? 240 : Math.round(110 + perim * 2.5);
+    }
+
+    triggerGameOver(kind, title, note) {
+      this.cancelPendingWin();
+      this.stopBoundarySweep();
+      this.audio.playCommandError();
+      const ui = this.ui;
+      const eyebrowMap = {
+        ATTEMPTS: 'EXHAUSTED ATTEMPTS',
+        TIMEOUT: 'CHALLENGE TIMEOUT',
+        MEASUREMENT: 'MEASUREMENT ERROR'
+      };
+      if (ui.failEyebrow) ui.failEyebrow.textContent = eyebrowMap[kind] || 'CALIBRATION FAILED';
+      if (ui.failTitle) ui.failTitle.textContent = title;
+      if (ui.failNote) ui.failNote.textContent = note;
+      const m = this.getCurrentMetrics();
+      if (ui.failStatArea) {
+        ui.failStatArea.textContent = this.vertices.length >= 3
+          ? PlanimeterEngine.formatArea(m.absArea, this.save.unit, this.save.precision)
+          : '—';
+      }
+      if (ui.failStatTime) ui.failStatTime.textContent = this.formatDuration(this.levelElapsedSec || 0);
+      if (ui.failStatMistakes) ui.failStatMistakes.textContent = String(this.mistakes || 0);
+      this.setMode('GAME_OVER');
     }
 
     computePerformanceGrade(accuracyPct, marimbaRatio, timeRatio, mistakes, parBonus) {
@@ -3924,16 +3964,37 @@
 
         this.cancelPendingWin();
         const wonLevelId = this.level.id;
+        const isFinalCampaign = (this.levelIndex === LevelLibrary.length - 1);
         this.winTimer = setTimeout(() => {
           this.winTimer = null;
           if (this.mode === 'PLAYING' && this.closed && this.level.id === wonLevelId) {
-            this.setMode('LEVEL_COMPLETE');
-            this.animateScoreResults(totalScore, [
-              { fill: this.ui.sbpAccFill,     pct: accuracyPct },
-              { fill: this.ui.sbpMarimbaFill, pct: (marimbaPts / 250) * 100 },
-              { fill: this.ui.sbpTimeFill,    pct: (timePts / 300) * 100 },
-              { fill: this.ui.sbpCleanFill,   pct: cleanPts >= 0 ? (cleanPts / 250) * 100 : 8 }
-            ]);
+            if (isFinalCampaign) {
+              const ui = this.ui;
+              if (ui.fvStars) {
+                ui.fvStars.innerHTML = [1, 2, 3].map(s =>
+                  s <= stars ? '<span class="star-on">★</span>' : '<span>★</span>'
+                ).join('');
+              }
+              if (ui.fvTotalScore) ui.fvTotalScore.textContent = this.getTotalBestScore().toLocaleString();
+              if (ui.fvRunSummary) {
+                ui.fvRunSummary.textContent = `Final Folio: +${totalScore.toLocaleString()} · Grade ${perf.grade} (${this.formatDuration(elapsedSec)})`;
+              }
+              if (ui.fvTotalStars) ui.fvTotalStars.textContent = `${this.getTotalStars()} / ${LevelLibrary.length * 3}`;
+              if (ui.fvCleared) ui.fvCleared.textContent = `${this.getCompletedCount()} / ${LevelLibrary.length}`;
+              const avg = this.getAverageBestAccuracy();
+              if (ui.fvAvgAcc) ui.fvAvgAcc.textContent = avg === null ? '100%' : `${avg.toFixed(avg === 100 ? 0 : 1)}%`;
+              if (ui.fvAch) ui.fvAch.textContent = `${this.getUnlockedAchievementCount()} / ${Config.ACHIEVEMENTS.length}`;
+              this.fx.spawnConfettiBurst(6, 3.5, 64);
+              this.setMode('FINAL_VICTORY');
+            } else {
+              this.setMode('LEVEL_COMPLETE');
+              this.animateScoreResults(totalScore, [
+                { fill: this.ui.sbpAccFill,     pct: accuracyPct },
+                { fill: this.ui.sbpMarimbaFill, pct: (marimbaPts / 250) * 100 },
+                { fill: this.ui.sbpTimeFill,    pct: (timePts / 300) * 100 },
+                { fill: this.ui.sbpCleanFill,   pct: cleanPts >= 0 ? (cleanPts / 250) * 100 : 8 }
+              ]);
+            }
           }
         }, 780);
       } else {
@@ -3944,6 +4005,7 @@
           const diff = MathUtil.roundClean(absA - target);
           const sign = diff > 0 ? `+${MathUtil.formatArea(diff)}` : MathUtil.formatArea(diff);
           const msg = `Area ${MathUtil.formatArea(absA)} (${sign}) & missing bar chimes — press Z or drag a corner.`;
+          this.lastFailReason = `Measured ${MathUtil.formatArea(absA)} u² (needed ${target} ±${tol} u²) with missing marimba bars.`;
           this.ui.footerStatus.textContent = msg;
           this.recordMistake(`Area off by ${sign} u² & missing chime`);
           this.fx.spawnLabel(center.x, center.y, `${MathUtil.formatArea(absA)} / ${target} u²`, '#f2cf7e', 1.15);
@@ -3951,12 +4013,14 @@
           const diff = MathUtil.roundClean(absA - target);
           const sign = diff > 0 ? `+${MathUtil.formatArea(diff)}` : MathUtil.formatArea(diff);
           const msg = `Bars harmonized! Adjust area by ${sign} u² (drag an anchor or press Z).`;
+          this.lastFailReason = `Measured ${MathUtil.formatArea(absA)} u² instead of ${target} ±${tol} u².`;
           this.ui.footerStatus.textContent = msg;
           this.recordMistake(`Area off by ${sign} u² (tol ±${tol})`);
           this.fx.spawnLabel(center.x, center.y, `Need ${target} u² (${sign})`, '#f2cf7e', 1.15);
         } else {
           const missing = requiredBars.filter(b => !this.activeBars.has(b.id)).map(b => b.note).join(', ');
           const msg = `Area in spec! Still need chime: ${missing}.`;
+          this.lastFailReason = `Area matched ${target} u², but missed marimba bar(s): ${missing}.`;
           this.ui.footerStatus.textContent = msg;
           this.recordMistake(`Missing marimba chime: ${missing}`);
           this.fx.spawnLabel(center.x, center.y, `Miss: ${missing}`, '#e87a64', 1.1);
@@ -3966,16 +4030,15 @@
           this.attemptsLeft = Math.max(0, this.attemptsLeft - 1);
           this.syncMissionCard();
           if (this.attemptsLeft <= 0) {
-            this.audio.playCommandError();
-            if (this.ui.failTitle) this.ui.failTitle.textContent = `${this.baseLevel.title} · Failed`;
-            if (this.ui.failNote) {
-              this.ui.failNote.textContent = `Out of attempts during ${this.level.phaseTitle || 'this phase'}. Retry to master the geometry and moving targets!`;
-            }
             clearTimeout(this.failTimer);
             this.failTimer = setTimeout(() => {
               this.failTimer = null;
               if (this.mode === 'PLAYING' && this.attemptsLeft <= 0) {
-                this.setMode('FAILED');
+                this.triggerGameOver(
+                  'ATTEMPTS',
+                  `${this.baseLevel.title} · Out of Attempts`,
+                  this.lastFailReason || `Out of attempts during ${this.level.phaseTitle || 'this challenge'}.`
+                );
               }
             }, 520);
           }
@@ -4028,11 +4091,33 @@
 
       if (this.mode === 'PLAYING' && !this.winTimer) {
         this.levelElapsedSec = (this.levelElapsedSec || 0) + dt;
-        const timerStr = this.formatDuration(this.levelElapsedSec);
+        const limit = this.getLevelTimeLimit();
+        const remaining = limit > 0 ? Math.max(0, limit - this.levelElapsedSec) : this.levelElapsedSec;
+        const timerStr = this.formatDuration(remaining);
         if (this._lastTimerText !== timerStr) {
           this._lastTimerText = timerStr;
           if (this.ui.mcTimer) this.ui.mcTimer.textContent = timerStr;
           if (this.ui.hudTimerVal) this.ui.hudTimerVal.textContent = timerStr;
+          if (limit > 0) {
+            const warn = remaining <= 25 && remaining > 10;
+            const crit = remaining <= 10;
+            if (this.ui.gaugeTimer) {
+              this.ui.gaugeTimer.classList.toggle('timer-warn', warn);
+              this.ui.gaugeTimer.classList.toggle('timer-crit', crit);
+            }
+            if (this.ui.mcTimer) {
+              this.ui.mcTimer.classList.toggle('timer-warn', warn);
+              this.ui.mcTimer.classList.toggle('timer-crit', crit);
+            }
+          }
+        }
+        if (limit > 0 && this.levelElapsedSec >= limit) {
+          this.triggerGameOver(
+            'TIMEOUT',
+            `${this.baseLevel.title} · Time Expired`,
+            `The ${this.formatDuration(limit)} calibration timer expired before completing the trace.`
+          );
+          return;
         }
       }
 
@@ -4199,7 +4284,9 @@
         ui.hudScoreVal.textContent = liveScore.toLocaleString();
       }
       if (ui.hudTimerVal) {
-        ui.hudTimerVal.textContent = this.formatDuration(this.levelElapsedSec || 0);
+        const limit = this.getLevelTimeLimit();
+        const dispSec = limit > 0 ? Math.max(0, limit - (this.levelElapsedSec || 0)) : (this.levelElapsedSec || 0);
+        ui.hudTimerVal.textContent = this.formatDuration(dispSec);
       }
       if (ui.hudProgressFill) {
         const barsTotal = Math.max(1, lvl.bars.length);
@@ -7053,6 +7140,7 @@
         gaugeArea: id('gauge-area'),
         gaugeAcc: id('gauge-acc'),
         gaugeLen: id('gauge-len'),
+        gaugeTimer: id('gauge-timer'),
         btnHudRestart: id('btn-hud-restart'),
         iconPause: id('icon-pause'),
         iconResume: id('icon-resume'),
@@ -7080,6 +7168,7 @@
         overlaySettings: id('overlay-settings'),
         overlayPause: id('overlay-pause'),
         overlayFailed: id('overlay-failed'),
+        overlayFinalVictory: id('overlay-final-victory'),
         overlayComplete: id('overlay-complete'),
         phaseBanner: id('phase-banner'),
         pbEyebrow: id('pb-eyebrow'),
@@ -7087,11 +7176,25 @@
         mcChallengeBar: id('mc-challenge-bar'),
         mcPhasePill: id('mc-phase-pill'),
         mcAttemptsPips: id('mc-attempts-pips'),
+        failEyebrow: id('fail-eyebrow'),
         failTitle: id('fail-title'),
         failNote: id('fail-note'),
+        failStatArea: id('fail-stat-area'),
+        failStatTime: id('fail-stat-time'),
+        failStatMistakes: id('fail-stat-mistakes'),
         btnFailRetry: id('btn-fail-retry'),
         btnFailLevels: id('btn-fail-levels'),
         btnFailMenu: id('btn-fail-menu'),
+        fvStars: id('fv-stars'),
+        fvTotalScore: id('fv-total-score'),
+        fvRunSummary: id('fv-run-summary'),
+        fvTotalStars: id('fv-total-stars'),
+        fvCleared: id('fv-cleared'),
+        fvAvgAcc: id('fv-avg-acc'),
+        fvAch: id('fv-ach'),
+        btnFvReplay: id('btn-fv-replay'),
+        btnFvLevels: id('btn-fv-levels'),
+        btnFvMenu: id('btn-fv-menu'),
         menuStarsSummary: id('menu-stars-summary'),
         playBtnTag: id('play-btn-tag'),
         levelsGrid: id('levels-grid'),
@@ -7510,6 +7613,9 @@
       click(u.btnFailRetry, () => s.startLevel(s.levelIndex));
       click(u.btnFailLevels, () => s.openOverlay('LEVEL_SELECT'));
       click(u.btnFailMenu, () => s.setMode('MENU'));
+      click(u.btnFvReplay, () => s.startLevel(0));
+      click(u.btnFvLevels, () => s.openOverlay('LEVEL_SELECT'));
+      click(u.btnFvMenu, () => s.setMode('MENU'));
 
       // Freeplay Controls
       u.sliderL1.addEventListener('input', () => {
