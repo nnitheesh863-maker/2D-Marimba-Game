@@ -628,6 +628,236 @@ html, body {
   touch-action: none;
 }
 
+/* =========================================================
+   LIVE MISSION OBJECTIVE & PROGRESS CARD
+   ========================================================= */
+.mission-card {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: 268px;
+  border-radius: 15px;
+  background: rgba(7, 16, 32, 0.86);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid rgba(228, 185, 92, 0.38);
+  box-shadow: 0 16px 38px rgba(0, 4, 14, 0.62);
+  z-index: 16;
+  overflow: hidden;
+  transition: opacity 0.2s ease, transform 0.2s var(--ease-out);
+}
+
+.mc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px 8px;
+  background: rgba(12, 26, 48, 0.58);
+  border-bottom: 1px solid rgba(228, 185, 92, 0.16);
+}
+
+.mc-title-group, .mc-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mc-badge {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  background: rgba(79, 209, 197, 0.16);
+  border: 1px solid rgba(79, 209, 197, 0.42);
+  color: #9ff5ec;
+}
+
+.mc-tol {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--gold-bright);
+}
+
+.mc-acc {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.mc-acc.acc-good { color: #8dffcf; }
+.mc-acc.acc-mid  { color: #ffe49c; }
+.mc-acc.acc-low  { color: #ff9c8a; }
+
+.mc-toggle {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(228, 185, 92, 0.28);
+  background: rgba(5, 13, 27, 0.65);
+  color: var(--gold-bright);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0;
+}
+
+.mc-toggle:hover { border-color: var(--gold-bright); }
+
+.mc-body {
+  padding: 10px 12px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mission-card.collapsed .mc-body {
+  display: none;
+}
+
+.mc-brief {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: var(--ink-secondary);
+}
+
+.mc-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mc-checklist li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  transition: color 0.18s ease;
+}
+
+.chk-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(228, 185, 92, 0.45);
+  flex-shrink: 0;
+  position: relative;
+  transition: all 0.2s var(--ease-out);
+}
+
+.mc-checklist li.done {
+  color: #b8ffe4;
+}
+
+.mc-checklist li.done .chk-dot {
+  background: var(--emerald);
+  border-color: #c2ffea;
+  box-shadow: 0 0 8px rgba(72, 213, 163, 0.55);
+}
+
+.mc-checklist li.done .chk-dot::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 1px;
+  width: 3.5px;
+  height: 6px;
+  border: solid #061422;
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(42deg);
+}
+
+.mc-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(228, 185, 92, 0.14);
+}
+
+.mc-mistakes {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.mc-mistakes strong {
+  color: var(--gold-bright);
+}
+
+.mc-mistakes.has-err strong {
+  color: #ff9c8a;
+}
+
+.mc-quick-btns {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.mc-chip {
+  padding: 2.5px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(228, 185, 92, 0.28);
+  background: rgba(5, 13, 27, 0.7);
+  color: var(--gold-bright);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.mc-chip:hover {
+  border-color: var(--gold-bright);
+  background: rgba(228, 185, 92, 0.18);
+}
+
+.mc-feedback {
+  font-size: 10.5px;
+  line-height: 1.32;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(98, 28, 26, 0.75);
+  border: 1px solid rgba(229, 109, 87, 0.55);
+  color: #ffd0c6;
+}
+
+.mc-feedback.ok {
+  background: rgba(14, 72, 58, 0.75);
+  border-color: rgba(72, 213, 163, 0.55);
+  color: #b8ffe4;
+}
+
+.mc-progress-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mc-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #4fd1c5 0%, #48d5a3 55%, #f2cf78 100%);
+  transition: width 0.35s var(--ease-out);
+}
+
+.stat-span-2 {
+  grid-column: span 2;
+}
+
+@media (max-width: 960px) {
+  .mission-card { width: 226px; top: 10px; left: 10px; }
+}
+
 /* Collapsible Shoelace Measurement Inspector Drawer */
 .inspector-drawer {
   position: absolute;

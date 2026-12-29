@@ -1616,6 +1616,9 @@
     {
       id: 1,
       title: 'First Resonance',
+      shapeType: 'SQUARE',
+      tolerance: 0.5,
+      missionText: 'Trace a closed square around C4 to obtain its target area.',
       targetArea: 9,
       parPerimeter: 12,
       L1: 8.0,
@@ -1631,6 +1634,9 @@
     {
       id: 2,
       title: 'Two Voices',
+      shapeType: 'RECTANGLE',
+      tolerance: 0.5,
+      missionText: 'Enclose both E4 and G4 resonance bars in a single closed rectangle.',
       targetArea: 12,
       parPerimeter: 14,
       L1: 8.0,
@@ -1647,6 +1653,9 @@
     {
       id: 3,
       title: 'Mallet & Chamber',
+      shapeType: 'RECTANGLE',
+      tolerance: 0.25,
+      missionText: 'Enclose chamber bar D4 while crossing strike bar A4 on an edge.',
       targetArea: 12,
       parPerimeter: 14,
       L1: 8.0,
@@ -1663,6 +1672,9 @@
     {
       id: 4,
       title: 'Felt Dampener',
+      shapeType: 'U-BRIDGE',
+      tolerance: 0.25,
+      missionText: 'Route a U-shaped bridge beneath the felt mute to chime C4, E4 & G4.',
       targetArea: 10,
       parPerimeter: 22,
       L1: 8.0,
@@ -1682,6 +1694,9 @@
     {
       id: 5,
       title: 'The Pivot Choice',
+      shapeType: 'PIVOT REACH',
+      tolerance: 0.25,
+      missionText: 'Switch the planimeter anchor socket to reach and enclose G4 & C5.',
       targetArea: 12,
       parPerimeter: 14,
       L1: 4.8,
@@ -1701,6 +1716,9 @@
     {
       id: 6,
       title: 'Beveled Harmony',
+      shapeType: 'TRAPEZOID',
+      tolerance: 0.02,
+      missionText: 'Cut a precision diagonal bevel past the dampener to strike A4.',
       targetArea: 10,
       parPerimeter: 14,
       L1: 6.0,
@@ -1720,6 +1738,9 @@
     {
       id: 7,
       title: 'Inner Dead Zone',
+      shapeType: 'ANNULUS BAND',
+      tolerance: 0.02,
+      missionText: 'Escape the inner dead zone by choosing the optimal central pole.',
       targetArea: 12,
       parPerimeter: 16,
       L1: 4.8,
@@ -1740,6 +1761,9 @@
     {
       id: 8,
       title: 'Dual Counterpoint',
+      shapeType: 'STEPPED L',
+      tolerance: 0.02,
+      missionText: 'Weave between two dampeners to harmonize a 4-bar chord with exact area.',
       targetArea: 14,
       parPerimeter: 22,
       L1: 5.2,
@@ -1764,6 +1788,9 @@
     {
       id: 9,
       title: 'Figure-Eight Deduction',
+      shapeType: 'FIGURE-8',
+      tolerance: 0.02,
+      missionText: 'Cross your trace into a bowtie so negative winding subtracts to Area 8.',
       targetArea: 8,
       parPerimeter: 30,
       L1: 6.6,
@@ -1781,6 +1808,9 @@
       {
         id: 10,
         title: "Luthier's Concerto",
+        shapeType: 'GRAND CROSS',
+        tolerance: 0.02,
+        missionText: 'Select socket B and trace a symmetric cross framing both dampeners.',
         targetArea: 16,
         parPerimeter: 20,
         L1: 6.2,
@@ -1977,6 +2007,8 @@
       this.vertices = [];
       this.closed = false;
       this.undoCount = 0;
+      this.mistakes = 0;
+      this.chordAuditioned = false;
       this.activeBars = new Set();
 
       // Pointer & planimeter smoothing
@@ -2395,8 +2427,8 @@
           break;
         }
         case 'auditionTgt': {
+          this.auditionMissionChord();
           const tgt = this.level.bars ? this.level.bars.map(b => b.note) : ['C4', 'E4', 'G4'];
-          this.marimba.playChord(tgt);
           this.setDrawerFeedback(`♪ Target chord: ${tgt.join(' · ')}`, 'ok');
           break;
         }
@@ -2510,6 +2542,7 @@
         s.inspectorDrawer.classList.add('hidden');
         if (s.btnHudInspector) s.btnHudInspector.classList.remove('active');
       }
+      if (s.missionCard) s.missionCard.classList.toggle('hidden', newMode !== 'PLAYING');
       s.freeplayBar.classList.toggle('hidden', newMode !== 'FREEPLAY');
       s.overlayMenu.classList.toggle('hidden', newMode !== 'MENU');
       s.overlayLevels.classList.toggle('hidden', newMode !== 'LEVEL_SELECT');
@@ -2544,6 +2577,8 @@
       this.vertices = [];
       this.closed = false;
       this.undoCount = 0;
+      this.mistakes = 0;
+      this.chordAuditioned = false;
       this.activeBars = new Set();
       this.selectedVertex = -1;
       this.hoverVertex = -1;
@@ -2551,6 +2586,7 @@
       this.blockedDampener = null;
       this.blockedFlash = 0;
       this.movingPoleMode = false;
+      if (this.ui.mcFeedback) this.ui.mcFeedback.classList.add('hidden');
       this.wheelAngle = 0;
       this.displayArea = 0;
       this.lastTickUnit = 0;
@@ -2683,6 +2719,103 @@
       this.syncHUD();
     }
 
+    recordMistake(reason) {
+      if (this.mode !== 'PLAYING') return;
+      this.mistakes = (this.mistakes || 0) + 1;
+      this.showMissionFeedback(reason, false);
+      this.syncMissionCard();
+    }
+
+    showMissionFeedback(msg, ok = false) {
+      const el = this.ui.mcFeedback;
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('hidden', 'ok');
+      if (ok) el.classList.add('ok');
+    }
+
+    auditionMissionChord() {
+      if (!this.level || !this.level.bars) return;
+      const notes = this.level.bars.map(b => b.note);
+      this.chordAuditioned = true;
+      if (this.marimba) this.marimba.playChord(notes);
+      else this.audio.playVictoryChord(notes);
+      this.showMissionFeedback(`♪ Target chord: ${notes.join(' · ')}`, true);
+      this.syncMissionCard();
+    }
+
+    computeAccuracyPct(absArea, targetArea) {
+      if (!targetArea || targetArea <= 0) return 100;
+      const err = Math.abs(absArea - targetArea);
+      return MathUtil.clamp(100 - (err / targetArea) * 100, 0, 100);
+    }
+
+    syncMissionCard() {
+      const ui = this.ui;
+      if (this.mode !== 'PLAYING' || !ui.missionCard) return;
+      const lvl = this.level;
+      const tol = typeof lvl.tolerance === 'number' ? lvl.tolerance : 0.02;
+      const unitCode = this.save ? this.save.unit : 'u';
+      const prec = this.save ? this.save.precision : 2;
+
+      if (ui.mcShapeBadge) ui.mcShapeBadge.textContent = lvl.shapeType || 'POLYGON';
+      if (ui.mcTol) {
+        ui.mcTol.textContent = tol <= 0.03
+          ? 'EXACT'
+          : `±${PlanimeterEngine.formatArea(tol, unitCode, Math.min(2, Math.max(1, prec)))}`;
+      }
+      if (ui.mcBrief) ui.mcBrief.textContent = lvl.missionText || lvl.hint;
+
+      const m = this.getCurrentMetrics();
+      const hasArea = this.vertices.length >= 3;
+      const boundaryDone = this.closed && m.absArea > 1e-4;
+      const areaOk = hasArea && Math.abs(m.absArea - lvl.targetArea) <= tol;
+      const allBarsDone = lvl.bars.every(b => this.activeBars.has(b.id));
+      const chordDone = !!this.chordAuditioned;
+
+      const acc = hasArea ? this.computeAccuracyPct(m.absArea, lvl.targetArea) : null;
+      if (ui.mcAccuracy) {
+        ui.mcAccuracy.textContent = acc !== null ? `${acc.toFixed(acc === 100 ? 0 : 1)}%` : '—';
+        ui.mcAccuracy.className = 'mc-acc';
+        if (acc !== null) {
+          ui.mcAccuracy.classList.add(acc >= 98 ? 'acc-good' : acc >= 80 ? 'acc-mid' : 'acc-low');
+        }
+      }
+
+      if (ui.chkBoundary) ui.chkBoundary.classList.toggle('done', boundaryDone);
+      if (ui.chkArea) ui.chkArea.classList.toggle('done', boundaryDone && areaOk);
+      if (ui.chkAreaLbl) {
+        const tgtStr = PlanimeterEngine.formatArea(lvl.targetArea, unitCode, Math.min(1, prec));
+        if (!hasArea) {
+          ui.chkAreaLbl.textContent = `Target area ${tgtStr}`;
+        } else {
+          const diff = m.absArea - lvl.targetArea;
+          const dStr = Math.abs(diff) <= tol
+            ? 'IN SPEC'
+            : `${diff > 0 ? '+' : '−'}${PlanimeterEngine.formatArea(Math.abs(diff), unitCode, Math.min(1, prec), false)}`;
+          ui.chkAreaLbl.textContent = `Area ${tgtStr} (${dStr})`;
+        }
+      }
+      if (ui.chkBars) ui.chkBars.classList.toggle('done', allBarsDone);
+      if (ui.chkBarsLbl) {
+        const litCount = lvl.bars.filter(b => this.activeBars.has(b.id)).length;
+        ui.chkBarsLbl.textContent = `Chimes ${litCount}/${lvl.bars.length} (${lvl.bars.map(b => b.note).join(' ')})`;
+      }
+      if (ui.chkChord) ui.chkChord.classList.toggle('done', chordDone);
+
+      if (ui.mcMistakes) {
+        ui.mcMistakes.innerHTML = `Mistakes: <strong>${this.mistakes || 0}</strong>`;
+        ui.mcMistakes.classList.toggle('has-err', (this.mistakes || 0) > 0);
+      }
+
+      const prog =
+        (boundaryDone ? 25 : Math.min(18, this.vertices.length * 5)) +
+        (areaOk ? (boundaryDone ? 35 : 20) : 0) +
+        (lvl.bars.length ? (lvl.bars.filter(b => this.activeBars.has(b.id)).length / lvl.bars.length) * 30 : 30) +
+        (chordDone ? 10 : 0);
+      if (ui.mcProgressFill) ui.mcProgressFill.style.width = `${Math.min(100, Math.round(prog))}%`;
+    }
+
     flashBlocked(check, gx, gy) {
       this.audio.playMuteThud();
       this.fx.shake(5, 0.16);
@@ -2690,6 +2823,7 @@
       this.blockedFlash = 1.0;
       this.fx.spawnLabel(gx, gy, check.reason, '#ff9885', 0.95);
       this.ui.footerStatus.textContent = check.reason;
+      this.recordMistake(check.reason);
     }
 
     validateVertexMove(idx, target) {
@@ -2980,16 +3114,17 @@
       }
 
       const target = this.level.targetArea;
-      const areaMatch = Math.abs(absA - target) < 0.02;
+      const tol = typeof this.level.tolerance === 'number' ? this.level.tolerance : 0.02;
+      const areaMatch = Math.abs(absA - target) <= tol;
       const requiredBars = this.level.bars;
       const allBarsLit = requiredBars.every(b => this.activeBars.has(b.id));
+      const accuracyPct = this.computeAccuracyPct(absA, target);
 
       if (areaMatch && allBarsLit) {
-        // Level won! Compute 1–3 golden tuning stars
         const perim = m.perimeter;
         let stars = 1;
-        if (perim <= this.level.parPerimeter + 2.5) stars = 2;
-        if (perim <= this.level.parPerimeter + 0.15) stars = 3;
+        if (perim <= this.level.parPerimeter + 2.5 && (this.mistakes || 0) <= 3) stars = 2;
+        if (Math.abs(absA - target) <= 0.02 && perim <= this.level.parPerimeter + 0.15 && (this.mistakes || 0) <= 1) stars = 3;
 
         const prevBest = this.save.stars[this.level.id] || 0;
         if (stars > prevBest) {
@@ -2997,8 +3132,8 @@
           this.persistSave();
           this.syncMenuSummary();
         }
+        this.showMissionFeedback(`✓ Challenge complete · ${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}% accuracy!`, true);
 
-        // Play victorious chord arpeggio!
         const notes = requiredBars.map(b => b.note);
         this.audio.playVictoryChord(notes);
         if (this.marimba) {
@@ -3013,15 +3148,16 @@
         }
         this.fx.spawnLabel(center.x, center.y, `EXACT ${target} u²!`, '#a8f5d6', 1.35);
 
-        // Populate Complete Modal & present after brief celebration beat
         this.ui.completeEyebrow.textContent =
           this.levelIndex === LevelLibrary.length - 1 ? 'Grand Concerto Complete!' : 'Folio Harmonized';
         this.ui.completeTitle.textContent = this.level.title;
         this.ui.completeStars.innerHTML = [1, 2, 3].map(s =>
           s <= stars ? '<span class="star-on">★</span>' : '<span>★</span>'
         ).join('');
-        this.ui.statArea.textContent = `${MathUtil.formatArea(absA)} u²`;
-        this.ui.statLen.textContent = `${MathUtil.formatArea(perim)} / ${this.level.parPerimeter}`;
+        this.ui.statArea.textContent = PlanimeterEngine.formatArea(absA, this.save.unit, this.save.precision);
+        if (this.ui.statAccuracy) this.ui.statAccuracy.textContent = `${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}%`;
+        if (this.ui.statMistakes) this.ui.statMistakes.textContent = String(this.mistakes || 0);
+        this.ui.statLen.textContent = `${PlanimeterEngine.formatLength(perim, this.save.unit, Math.min(1, this.save.precision), false)} / ${PlanimeterEngine.formatLength(this.level.parPerimeter, this.save.unit, Math.min(1, this.save.precision), false)}`;
         this.ui.statChord.textContent = notes.join(' · ');
         this.ui.btnNextLevel.textContent =
           this.levelIndex === LevelLibrary.length - 1 ? 'Play Again' : 'Next Folio';
@@ -3035,22 +3171,27 @@
           }
         }, 780);
       } else {
-        // Helpful diagnostic message!
         this.audio.playIncompleteClose();
         this.fx.shake(4, 0.14);
         if (!areaMatch && !allBarsLit) {
           const diff = MathUtil.roundClean(absA - target);
           const sign = diff > 0 ? `+${MathUtil.formatArea(diff)}` : MathUtil.formatArea(diff);
-          this.ui.footerStatus.textContent = `Area ${MathUtil.formatArea(absA)} (${sign}) & missing bar chimes — press Z to adjust.`;
+          const msg = `Area ${MathUtil.formatArea(absA)} (${sign}) & missing bar chimes — press Z or drag a corner.`;
+          this.ui.footerStatus.textContent = msg;
+          this.recordMistake(`Area off by ${sign} u² & missing chime`);
           this.fx.spawnLabel(center.x, center.y, `${MathUtil.formatArea(absA)} / ${target} u²`, '#f2cf7e', 1.15);
         } else if (!areaMatch) {
           const diff = MathUtil.roundClean(absA - target);
           const sign = diff > 0 ? `+${MathUtil.formatArea(diff)}` : MathUtil.formatArea(diff);
-          this.ui.footerStatus.textContent = `Bars harmonized! Adjust area by ${sign} u² (press Z to undo).`;
+          const msg = `Bars harmonized! Adjust area by ${sign} u² (drag an anchor or press Z).`;
+          this.ui.footerStatus.textContent = msg;
+          this.recordMistake(`Area off by ${sign} u² (tol ±${tol})`);
           this.fx.spawnLabel(center.x, center.y, `Need ${target} u² (${sign})`, '#f2cf7e', 1.15);
         } else {
           const missing = requiredBars.filter(b => !this.activeBars.has(b.id)).map(b => b.note).join(', ');
-          this.ui.footerStatus.textContent = `Exact area ${target} u²! Still need chime: ${missing}.`;
+          const msg = `Area in spec! Still need chime: ${missing}.`;
+          this.ui.footerStatus.textContent = msg;
+          this.recordMistake(`Missing marimba chime: ${missing}`);
           this.fx.spawnLabel(center.x, center.y, `Miss: ${missing}`, '#e87a64', 1.1);
         }
       }
@@ -3210,6 +3351,7 @@
       ui.btnClear.disabled = this.vertices.length === 0;
       ui.btnPole.disabled = !lvl.poles || lvl.poles.length <= 1;
       this.syncInspector();
+      this.syncMissionCard();
     }
 
     renderLevelSelectGrid() {
@@ -5839,8 +5981,28 @@
         completeTitle: id('complete-title'),
         completeStars: id('complete-stars'),
         statArea: id('stat-area'),
+        statAccuracy: id('stat-accuracy'),
+        statMistakes: id('stat-mistakes'),
         statLen: id('stat-len'),
         statChord: id('stat-chord'),
+        missionCard: id('mission-card'),
+        mcShapeBadge: id('mc-shape-badge'),
+        mcTol: id('mc-tolerance'),
+        mcAccuracy: id('mc-accuracy'),
+        btnMcToggle: id('btn-mc-toggle'),
+        mcBrief: id('mc-brief'),
+        chkBoundary: id('chk-boundary'),
+        chkArea: id('chk-area'),
+        chkAreaLbl: id('chk-area-lbl'),
+        chkBars: id('chk-bars'),
+        chkBarsLbl: id('chk-bars-lbl'),
+        chkChord: id('chk-chord'),
+        mcMistakes: id('mc-mistakes'),
+        btnMcChord: id('btn-mc-chord'),
+        btnMcKeys: id('btn-mc-keys'),
+        btnMcMath: id('btn-mc-math'),
+        mcFeedback: id('mc-feedback'),
+        mcProgressFill: id('mc-progress-fill'),
         btnPlay: id('btn-play'),
         btnOpenLevels: id('btn-open-levels'),
         btnOpenInstructions: id('btn-open-instructions'),
@@ -5952,6 +6114,16 @@
       });
       click(u.btnHudInspector, () => s.toggleInspectorDrawer());
       click(u.btnCloseInspector, () => s.toggleInspectorDrawer());
+
+      // Mission Briefing Card quick controls
+      click(u.btnMcToggle, () => {
+        if (!u.missionCard) return;
+        const collapsed = u.missionCard.classList.toggle('collapsed');
+        u.btnMcToggle.textContent = collapsed ? '+' : '−';
+      });
+      click(u.btnMcChord, () => s.auditionMissionChord());
+      click(u.btnMcKeys, () => s.toggleMarimbaDrawer());
+      click(u.btnMcMath, () => s.toggleInspectorDrawer());
 
       // Measurement unit, precision & Shoelace vector controls
       const setUnit = code => {

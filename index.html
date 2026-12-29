@@ -129,6 +129,41 @@
         <canvas id="marimba-mini-canvas" width="980" height="170" aria-label="Interactive Mini Marimba Keys"></canvas>
       </div>
 
+      <!-- Live Mission Objective & Progress Card (collapsible, top-left during campaign) -->
+      <aside id="mission-card" class="mission-card hidden" aria-label="Mission Objectives">
+        <div class="mc-header">
+          <div class="mc-title-group">
+            <span id="mc-shape-badge" class="mc-badge">SQUARE</span>
+            <span id="mc-tolerance" class="mc-tol">±0.50 u²</span>
+          </div>
+          <div class="mc-header-right">
+            <span id="mc-accuracy" class="mc-acc">—</span>
+            <button id="btn-mc-toggle" class="mc-toggle" title="Collapse / Expand Mission Card" aria-label="Toggle Mission Card">&minus;</button>
+          </div>
+        </div>
+        <div id="mc-body" class="mc-body">
+          <p id="mc-brief" class="mc-brief">Enclose the C4 chamber bar with a valid closed loop.</p>
+          <ul class="mc-checklist">
+            <li id="chk-boundary"><span class="chk-dot"></span><span>Close valid boundary (3+ pts)</span></li>
+            <li id="chk-area"><span class="chk-dot"></span><span id="chk-area-lbl">Match target area 9 u²</span></li>
+            <li id="chk-bars"><span class="chk-dot"></span><span id="chk-bars-lbl">Activate bar chimes</span></li>
+            <li id="chk-chord"><span class="chk-dot"></span><span id="chk-chord-lbl">Play target chord (optional ★)</span></li>
+          </ul>
+          <div class="mc-meta-row">
+            <span id="mc-mistakes" class="mc-mistakes">Mistakes: <strong>0</strong></span>
+            <div class="mc-quick-btns">
+              <button id="btn-mc-chord" class="mc-chip" title="Audition required marimba chord">♪ Chord</button>
+              <button id="btn-mc-keys" class="mc-chip" title="Open Musical Command Keyboard (K)">⌨ Keys</button>
+              <button id="btn-mc-math" class="mc-chip" title="Open Shoelace Telemetry Inspector (I)">Σ Math</button>
+            </div>
+          </div>
+          <div id="mc-feedback" class="mc-feedback hidden"></div>
+        </div>
+        <div class="mc-progress-track" aria-hidden="true">
+          <div id="mc-progress-fill" class="mc-progress-fill" style="width:0%"></div>
+        </div>
+      </aside>
+
       <!-- Collapsible Live Planimeter Measurement Inspector (toggle via I) -->
       <aside id="inspector-drawer" class="inspector-drawer hidden" aria-label="Measurement Inspector">
         <div class="insp-header">
@@ -573,11 +608,19 @@
               <strong id="stat-area">9 u²</strong>
             </div>
             <div class="stat-box">
+              <span class="stat-label">Accuracy</span>
+              <strong id="stat-accuracy">100%</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Mistakes</span>
+              <strong id="stat-mistakes">0</strong>
+            </div>
+            <div class="stat-box">
               <span class="stat-label">Perimeter</span>
               <strong id="stat-len">12 / 12</strong>
             </div>
-            <div class="stat-box">
-              <span class="stat-label">Chord</span>
+            <div class="stat-box stat-span-2">
+              <span class="stat-label">Harmonized Chord</span>
               <strong id="stat-chord">C4</strong>
             </div>
           </div>
