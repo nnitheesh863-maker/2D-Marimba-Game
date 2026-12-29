@@ -1,0 +1,3026 @@
+/* =====================================================================
+   MARIMBA PLANIMETER — Modular HTML5 Canvas 2D Strategy Puzzle Engine
+   Pure Vanilla JS · Zero External Dependencies
+   Modules:
+     1. Config             - Constants, palette, rosewood scale table
+     2. MathUtil           - Vectors, IK, Green's Theorem, intersections
+     3. CollisionSystem    - Reach annulus, obstacles, bars, hit-testing
+     4. AudioEngine        - Procedural Web Audio marimba & wheel synth
+     5. LevelLibrary       - 10 handcrafted puzzle levels + Freeplay
+     6. FXSystem           - Ripples, particles, floating text, vibrations
+     7. GameStateManager   - FSM, persistence, undo, win logic, HUD sync
+     8. InputController    - Pointer, drag, right-click, keyboard control
+     9. RenderingSystem    - Cached procedural textures & Canvas 2D art
+    10. GameEngine         - Fixed-timestep loop, resize, ambient demo
+   ===================================================================== */
+
+(function MarimbaPlanimeterApp() {
+  'use strict';
+
+  /* -------------------------------------------------------------------
+     1. CONFIG & PALETTE
+     ------------------------------------------------------------------- */
+  const Config = Object.freeze({
+    WORLD_W: 1200,
+    WORLD_H: 760,
+    GRID_COLS: 12,
+    GRID_ROWS: 8,
+    CELL: 72,
+    // Computed board origin so grid sits centered with generous brass margins
+    ORIGIN_X: (1200 - 12 * 72) / 2, // 168
+    ORIGIN_Y: (760 - 8 * 72) / 2,   // 92
+    POLE_RADIUS: 0.28,
+    EPS: 0.025,
+    MAX_DT: 0.05,
+    SAVE_KEY: 'marimba_planimeter_save_v1',
+    ROMAN: ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'],
+    NOTES: Object.freeze({
+      C4: 261.63,
+      D4: 293.66,
+      E4: 329.63,
+      G4: 392.00,
+      A4: 440.00,
+      C5: 523.25,
+      D5: 587.33,
+      E5: 659.25,
+      G5: 783.99
+    }),
+    NOTE_COLORS: Object.freeze({
+      C4: '#8b3722',
+      D4: '#963f26',
+      E4: '#a14a2b',
+      G4: '#8c3d24',
+      A4: '#9b4829',
+      C5: '#a9542e',
+      D5: '#b25d33',
+      E5: '#8e3c23',
+      G5: '#a4502b'
+    }),
+    PALETTE: Object.freeze({
+      walnutDark: '#1c120d',
+      walnutMid: '#2e1f16',
+      vellum: '#f4e9d3',
+      vellumShade: '#e3d2b0',
+      ink: '#2d2015',
+      inkSoft: 'rgba(65, 46, 31, 0.45)',
+      brassBright: '#f6d88a',
+      brass: '#c99b49',
+      brassDeep: '#7d571d',
+      emerald: '#288565',
+      emeraldFill: 'rgba(46, 158, 118, 0.28)',
+      emeraldStroke: '#1e6e52',
+      coral: '#c8553d',
+      coralFill: 'rgba(204, 85, 61, 0.28)',
+      coralStroke: '#9c3824',
+      felt: '#3a2b29',
+      feltBorder: '#c95842',
+      danger: '#d9534f'
+    })
+  });
+
+  function gridToWorld(gx, gy) {
+    return {
+      x: Config.ORIGIN_X + gx * Config.CELL,
+      y: Config.ORIGIN_Y + gy * Config.CELL
+    };
+  }
+
+  function worldToGrid(wx, wy) {
+    return {
+      x: (wx - Config.ORIGIN_X) / Config.CELL,
+      y: (wy - Config.ORIGIN_Y) / Config.CELL
+    };
+  }
+
+  /* -------------------------------------------------------------------
+     2. MATH & GEOMETRY UTILITIES (Green's Theorem + 2-Bone IK)
+     ------------------------------------------------------------------- */
+  const MathUtil = {
+    dist(ax, ay, bx, by) {
+      return Math.hypot(bx - ax, by - ay);
+    },
+
+    clamp(v, lo, hi) {
+      return v < lo ? lo : v > hi ? hi : v;
+    },
+
+    lerp(a, b, t) {
+      return a + (b - a) * t;
+    },
+
+    roundClean(n) {
+      const r = Math.round(n * 100) / 100;
+      return Object.is(r, -0) ? 0 : r;
+    },
+
+    formatArea(n) {
+      const r = MathUtil.roundClean(n);
+      if (Math.abs(r - Math.round(r)) < 0.01) return String(Math.round(r));
+      return r.toFixed(1);
+    },
+
+    /** Exact Green's Theorem signed area contribution of segment a -> b relative to origin */
+    segmentAreaContribution(ax, ay, bx, by) {
+      return 0.5 * (ax * by - bx * ay);
+    },
+
+    /** Signed polygon area using Shoelace / Green's Theorem (screen coords: CW is +) */
+    polygonSignedArea(pts) {
+      if (!pts || pts.length < 3) return 0;
+      let sum = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        sum += a.x * b.y - b.x * a.y;
+      }
+      return 0.5 * sum;
+    },
+
+    polygonPerimeter(pts, closed = true) {
+      if (!pts || pts.length < 2) return 0;
+      let total = 0;
+      const count = closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < count; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        total += Math.hypot(b.x - a.x, b.y - a.y);
+      }
+      return total;
+    },
+
+    /** Distance from point p to segment ab + closest point */
+    closestPointOnSegment(px, py, ax, ay, bx, by) {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq < 1e-10) return { x: ax, y: ay, t: 0, dist: Math.hypot(px - ax, py - ay) };
+      const t = MathUtil.clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0, 1);
+      const cx = ax + t * dx;
+      const cy = ay + t * dy;
+      return { x: cx, y: cy, t, dist: Math.hypot(px - cx, py - cy) };
+    },
+
+    /** Exact segment-segment intersection; returns {x,y,t,u} or null */
+    segmentIntersection(ax, ay, bx, by, cx, cy, dx, dy, includeEndpoints = true) {
+      const rX = bx - ax;
+      const rY = by - ay;
+      const sX = dx - cx;
+      const sY = dy - cy;
+      const denom = rX * sY - rY * sX;
+      if (Math.abs(denom) < 1e-9) return null;
+      const t = ((cx - ax) * sY - (cy - ay) * sX) / denom;
+      const u = ((cx - ax) * rY - (cy - ay) * rX) / denom;
+      const min = includeEndpoints ? -1e-6 : 1e-4;
+      const max = includeEndpoints ? 1 + 1e-6 : 1 - 1e-4;
+      if (t >= min && t <= max && u >= min && u <= max) {
+        return { x: ax + t * rX, y: ay + t * rY, t, u };
+      }
+      return null;
+    },
+
+    /** Segment intersects axis-aligned rectangle [rx, ry, rx+rw, ry+rh] */
+    segmentIntersectsRect(ax, ay, bx, by, rx, ry, rw, rh) {
+      const x1 = rx;
+      const y1 = ry;
+      const x2 = rx + rw;
+      const y2 = ry + rh;
+      // Check if either endpoint lies inside the rectangle
+      if (ax >= x1 && ax <= x2 && ay >= y1 && ay <= y2) return true;
+      if (bx >= x1 && bx <= x2 && by >= y1 && by <= y2) return true;
+      // Check intersection against each of the 4 edges
+      if (MathUtil.segmentIntersection(ax, ay, bx, by, x1, y1, x2, y1)) return true;
+      if (MathUtil.segmentIntersection(ax, ay, bx, by, x2, y1, x2, y2)) return true;
+      if (MathUtil.segmentIntersection(ax, ay, bx, by, x2, y2, x1, y2)) return true;
+      if (MathUtil.segmentIntersection(ax, ay, bx, by, x1, y2, x1, y1)) return true;
+      return false;
+    },
+
+    /** Standard winding number test (works for self-intersecting / figure-8 loops!) */
+    windingNumber(px, py, pts) {
+      if (!pts || pts.length < 3) return 0;
+      let wn = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        if (a.y <= py) {
+          if (b.y > py) {
+            const cross = (b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y);
+            if (cross > 0) wn++;
+          }
+        } else {
+          if (b.y <= py) {
+            const cross = (b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y);
+            if (cross < 0) wn--;
+          }
+        }
+      }
+      return wn;
+    },
+
+    /** Checks if point is strictly inside polygon and clear of edges by margin */
+    isStrictlyEnclosed(px, py, pts, margin = 0.04) {
+      if (!pts || pts.length < 3) return false;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        if (MathUtil.closestPointOnSegment(px, py, a.x, a.y, b.x, b.y).dist < margin) {
+          return false;
+        }
+      }
+      return MathUtil.windingNumber(px, py, pts) !== 0;
+    },
+
+    /**
+     * Exact 2-bone Inverse Kinematics for the Polar Planimeter.
+     * Returns elbow position {x, y}, clamped target, and reach status.
+     */
+    solveTwoBoneIK(pole, target, L1, L2, elbowSign = -1) {
+      const dx = target.x - pole.x;
+      const dy = target.y - pole.y;
+      const rawDist = Math.hypot(dx, dy);
+      const minR = Math.abs(L1 - L2) + 0.02;
+      const maxR = L1 + L2 - 0.02;
+      const d = MathUtil.clamp(rawDist, minR, maxR);
+      const baseAngle = rawDist > 1e-6 ? Math.atan2(dy, dx) : 0;
+
+      // Clamp target softly for visual rendering even when cursor exceeds reach
+      const clampedTarget = {
+        x: pole.x + Math.cos(baseAngle) * d,
+        y: pole.y + Math.sin(baseAngle) * d
+      };
+
+      const cosA = MathUtil.clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+      const angleA = Math.acos(cosA);
+      const elbowAngle = baseAngle + elbowSign * angleA;
+
+      return {
+        elbow: {
+          x: pole.x + Math.cos(elbowAngle) * L1,
+          y: pole.y + Math.sin(elbowAngle) * L1
+        },
+        target: clampedTarget,
+        inReach: rawDist >= Math.abs(L1 - L2) - Config.EPS && rawDist <= L1 + L2 + Config.EPS
+      };
+    },
+
+    /**
+     * Splits a closed polygon with 1+ simple self-intersections into simple signed lobes
+     * so emerald (+) and coral hatched (-) winding regions render cleanly (figure-8!).
+     */
+    extractSignedLobes(pts) {
+      if (!pts || pts.length < 3) return [];
+      // Find first proper self-intersection between non-adjacent edges
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const a1 = pts[i];
+        const a2 = pts[(i + 1) % n];
+        for (let j = i + 2; j < n; j++) {
+          if (i === 0 && j === n - 1) continue;
+          const b1 = pts[j];
+          const b2 = pts[(j + 1) % n];
+          const hit = MathUtil.segmentIntersection(a1.x, a1.y, a2.x, a2.y, b1.x, b1.y, b2.x, b2.y, false);
+          if (hit) {
+            const X = { x: hit.x, y: hit.y };
+            const lobe1 = [X];
+            for (let k = i + 1; k <= j; k++) lobe1.push(pts[k]);
+            const lobe2 = [X];
+            for (let k = j + 1; k < n; k++) lobe2.push(pts[k]);
+            for (let k = 0; k <= i; k++) lobe2.push(pts[k]);
+            return [
+              ...MathUtil.extractSignedLobes(lobe1),
+              ...MathUtil.extractSignedLobes(lobe2)
+            ];
+          }
+        }
+      }
+      const area = MathUtil.polygonSignedArea(pts);
+      return [{ points: pts, area }];
+    }
+  };
+
+  /* -------------------------------------------------------------------
+     3. COLLISION SYSTEM
+     ------------------------------------------------------------------- */
+  const CollisionSystem = {
+    isPointInReach(pt, pole, L1, L2) {
+      const d = MathUtil.dist(pt.x, pt.y, pole.x, pole.y);
+      const rIn = Math.abs(L1 - L2);
+      const rOut = L1 + L2;
+      if (d > rOut + Config.EPS) return { ok: false, reason: 'Out of outer reach' };
+      if (d < rIn - Config.EPS) return { ok: false, reason: 'Inside dead zone' };
+      return { ok: true, reason: '' };
+    },
+
+    /** Checks segment validity against reach annulus, pole pin, and felt dampeners */
+    validateSegment(a, b, pole, L1, L2, dampeners) {
+      if (a.x === b.x && a.y === b.y) {
+        return { ok: false, reason: 'Same peg' };
+      }
+
+      // 1. Both endpoints inside planimeter reach annulus
+      const reachB = CollisionSystem.isPointInReach(b, pole, L1, L2);
+      if (!reachB.ok) return reachB;
+      const reachA = CollisionSystem.isPointInReach(a, pole, L1, L2);
+      if (!reachA.ok) return reachA;
+
+      // 2. Closest point on segment must NOT violate inner dead zone or pole pin
+      const closest = MathUtil.closestPointOnSegment(pole.x, pole.y, a.x, a.y, b.x, b.y);
+      if (closest.dist < Config.POLE_RADIUS) {
+        return { ok: false, reason: 'Hits brass pole pin' };
+      }
+      const rIn = Math.abs(L1 - L2);
+      if (rIn > 0.2 && closest.dist < rIn - Config.EPS) {
+        return { ok: false, reason: 'Crosses inner dead zone' };
+      }
+
+      // 3. Segment vs Felt Dampener blocks (slight inward deflation so edge grazing feels crisp)
+      const pad = 0.06;
+      if (dampeners) {
+        for (let i = 0; i < dampeners.length; i++) {
+          const dm = dampeners[i];
+          if (MathUtil.segmentIntersectsRect(
+            a.x, a.y, b.x, b.y,
+            dm.x + pad, dm.y + pad, dm.w - pad * 2, dm.h - pad * 2
+          )) {
+            return { ok: false, reason: 'Blocked by felt dampener', dampener: dm };
+          }
+        }
+      }
+
+      return { ok: true, reason: '' };
+    },
+
+    /** Checks if any edge of a path crosses or touches a Strike Bar's brass bridge */
+    doesPathStrikeBar(pts, bar, closed = true) {
+      if (!pts || pts.length < 2) return false;
+      const count = closed ? pts.length : pts.length - 1;
+      const hw = (bar.strikeW || 0.9) * 0.5;
+      const hh = (bar.strikeH || 0.36) * 0.5;
+      for (let i = 0; i < count; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        if (MathUtil.segmentIntersectsRect(
+          a.x, a.y, b.x, b.y,
+          bar.x - hw, bar.y - hh, hw * 2, hh * 2
+        )) {
+          return true;
+        }
+      }
+      return false;
+    },
+
+    /** Checks if a single segment strikes a bar */
+    doesSegmentStrikeBar(a, b, bar) {
+      const hw = (bar.strikeW || 0.9) * 0.5;
+      const hh = (bar.strikeH || 0.36) * 0.5;
+      return MathUtil.segmentIntersectsRect(
+        a.x, a.y, b.x, b.y,
+        bar.x - hw, bar.y - hh, hw * 2, hh * 2
+      );
+    },
+
+    /** Evaluates all bars for the given path (open or closed) */
+    evaluateBars(pts, bars, closed = true) {
+      const activeSet = new Set();
+      if (!bars) return activeSet;
+      for (let i = 0; i < bars.length; i++) {
+        const bar = bars[i];
+        if (bar.type === 'strike') {
+          if (CollisionSystem.doesPathStrikeBar(pts, bar, closed)) {
+            activeSet.add(bar.id);
+          }
+        } else if (bar.type === 'chamber') {
+          if (pts.length >= 3 && MathUtil.isStrictlyEnclosed(bar.x, bar.y, pts, 0.04)) {
+            activeSet.add(bar.id);
+          }
+        }
+      }
+      return activeSet;
+    },
+
+    /** Nearest integer peg within snapping radius */
+    findNearestPeg(gx, gy, maxSnap = 0.48) {
+      const cx = Math.round(gx);
+      const cy = Math.round(gy);
+      if (cx < 0 || cx > Config.GRID_COLS || cy < 0 || cy > Config.GRID_ROWS) return null;
+      const d = Math.hypot(gx - cx, gy - cy);
+      return d <= maxSnap ? { x: cx, y: cy, dist: d } : null;
+    },
+
+    /** Hit test pole sockets */
+    findHitPole(gx, gy, poles, radius = 0.48) {
+      if (!poles) return -1;
+      for (let i = 0; i < poles.length; i++) {
+        if (Math.hypot(gx - poles[i].x, gy - poles[i].y) <= radius) {
+          return i;
+        }
+      }
+      return -1;
+    },
+
+    /** Hit test marimba bar (used in Freeplay direct tapping) */
+    findHitBar(gx, gy, bars) {
+      if (!bars) return null;
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        const hw = (b.w || 1.2) * 0.5;
+        const hh = (b.h || 0.62) * 0.5;
+        if (gx >= b.x - hw && gx <= b.x + hw && gy >= b.y - hh && gy <= b.y + hh) {
+          return b;
+        }
+      }
+      return null;
+    }
+  };
+
+  /* -------------------------------------------------------------------
+     4. AUDIO ENGINE — Procedural Web Audio Marimba Synthesizer
+     ------------------------------------------------------------------- */
+  class AudioEngine {
+    constructor() {
+      this.ctx = null;
+      this.master = null;
+      this.muted = false;
+      this.lastTickTime = 0;
+    }
+
+    unlock() {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = this.muted ? 0 : 0.72;
+        this.master.connect(this.ctx.destination);
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+
+    setMuted(muted) {
+      this.muted = !!muted;
+      if (this.master && this.ctx) {
+        this.master.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.02);
+      }
+    }
+
+    /** Rich rosewood marimba bar tone: fundamental + 3.98x overtone + mallet transient */
+    playNote(noteName, volume = 0.55, delay = 0) {
+      if (this.muted) return;
+      this.unlock();
+      if (!this.ctx || !this.master) return;
+
+      const freq = Config.NOTES[noteName] || 440;
+      const t = this.ctx.currentTime + delay;
+
+      // Fundamental warm resonator sine
+      const osc1 = this.ctx.createOscillator();
+      const gain1 = this.ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, t);
+      gain1.gain.setValueAtTime(0.0001, t);
+      gain1.gain.linearRampToValueAtTime(volume * 0.65, t + 0.006);
+      gain1.gain.exponentialRampToValueAtTime(0.0001, t + 1.15);
+      osc1.connect(gain1);
+      gain1.connect(this.master);
+      osc1.start(t);
+      osc1.stop(t + 1.2);
+
+      // Authentic rosewood marimba 4th harmonic overtone (3.98x fundamental)
+      const osc2 = this.ctx.createOscillator();
+      const gain2 = this.ctx.createGain();
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(freq * 3.98, t);
+      gain2.gain.setValueAtTime(0.0001, t);
+      gain2.gain.linearRampToValueAtTime(volume * 0.16, t + 0.003);
+      gain2.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+      osc2.connect(gain2);
+      gain2.connect(this.master);
+      osc2.start(t);
+      osc2.stop(t + 0.22);
+
+      // Soft felt mallet wood attack click
+      const noiseDur = 0.032;
+      const bufSize = Math.floor(this.ctx.sampleRate * noiseDur);
+      const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.28));
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(Math.min(2600, freq * 3.2), t);
+      filter.Q.setValueAtTime(2.6, t);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(volume * 0.22, t);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.master);
+      noise.start(t);
+    }
+
+    /** Crisp wooden peg placement knock */
+    playPeg(index = 0) {
+      if (this.muted) return;
+      this.unlock();
+      if (!this.ctx || !this.master) return;
+      const scale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25];
+      const f = scale[index % scale.length];
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f * 1.5, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.85, t + 0.055);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.1);
+    }
+
+    /** Subtle brass measuring-wheel click tick */
+    playWheelTick(positive = true) {
+      if (this.muted) return;
+      this.unlock();
+      if (!this.ctx || !this.master) return;
+      const now = this.ctx.currentTime;
+      if (now - this.lastTickTime < 0.065) return;
+      this.lastTickTime = now;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(positive ? 980 : 620, now);
+      osc.frequency.exponentialRampToValueAtTime(positive ? 1240 : 480, now + 0.025);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.045, now + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.035);
+    }
+
+    /** Soft muted felt dampener thud */
+    playMuteThud() {
+      if (this.muted) return;
+      this.unlock();
+      if (!this.ctx || !this.master) return;
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(145, t);
+      osc.frequency.exponentialRampToValueAtTime(62, t + 0.12);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.28, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    }
+
+    /** Brass pole switch clack */
+    playPoleClack() {
+      if (this.muted) return;
+      this.unlock();
+      if (!this.ctx || !this.master) return;
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'square';
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(900, t);
+      osc.frequency.setValueAtTime(320, t);
+      osc.frequency.exponentialRampToValueAtTime(180, t + 0.05);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.08, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+      osc.connect(f);
+      f.connect(g);
+      g.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.09);
+    }
+
+    /** Warm chord arpeggio on loop win */
+    playVictoryChord(notes) {
+      if (this.muted) return;
+      const unique = notes && notes.length ? [...new Set(notes)] : ['C4', 'E4', 'G4', 'C5'];
+      unique.sort((a, b) => (Config.NOTES[a] || 0) - (Config.NOTES[b] || 0));
+      unique.forEach((n, idx) => this.playNote(n, 0.52, idx * 0.095));
+      // Shimmering fifth / octave cap
+      this.playNote('C5', 0.32, unique.length * 0.095 + 0.06);
+    }
+
+    /** Soft mismatched loop close cadence */
+    playIncompleteClose() {
+      if (this.muted) return;
+      this.playNote('E4', 0.25, 0);
+      this.playNote('D4', 0.22, 0.09);
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     5. LEVEL LIBRARY — 10 Handcrafted Verified Levels + Freeplay
+     ------------------------------------------------------------------- */
+  const LevelLibrary = Object.freeze([
+    {
+      id: 1,
+      title: 'First Resonance',
+      targetArea: 9,
+      parPerimeter: 12,
+      L1: 8.0,
+      L2: 8.0,
+      poles: [{ id: 'A', x: -0.9, y: 4.0 }],
+      defaultPole: 0,
+      bars: [
+        { id: 'b1', note: 'C4', type: 'chamber', x: 5.5, y: 3.5, w: 1.5, h: 0.72 }
+      ],
+      dampeners: [],
+      hint: 'Click four corners to trace a 3×3 loop around C4 (Area 9 u²) and return to the start peg.'
+    },
+    {
+      id: 2,
+      title: 'Two Voices',
+      targetArea: 12,
+      parPerimeter: 14,
+      L1: 8.0,
+      L2: 8.0,
+      poles: [{ id: 'A', x: -0.9, y: 4.0 }],
+      defaultPole: 0,
+      bars: [
+        { id: 'b1', note: 'E4', type: 'chamber', x: 4.5, y: 3.5, w: 1.25, h: 0.68 },
+        { id: 'b2', note: 'G4', type: 'chamber', x: 7.5, y: 3.5, w: 1.25, h: 0.68 }
+      ],
+      dampeners: [],
+      hint: 'Enclose both rosewood chamber bars E4 and G4 inside a 4×3 loop (Area 12 u²).'
+    },
+    {
+      id: 3,
+      title: 'Mallet & Chamber',
+      targetArea: 12,
+      parPerimeter: 14,
+      L1: 8.0,
+      L2: 8.0,
+      poles: [{ id: 'A', x: -0.9, y: 4.0 }],
+      defaultPole: 0,
+      bars: [
+        { id: 'b1', note: 'D4', type: 'chamber', x: 5.5, y: 4.0, w: 1.35, h: 0.68 },
+        { id: 'b2', note: 'A4', type: 'strike', x: 8.0, y: 4.0, w: 1.1, h: 0.56, strikeW: 0.9, strikeH: 0.42 }
+      ],
+      dampeners: [],
+      hint: 'Chamber bars must sit INSIDE your loop; diamond Strike bars must be CROSSED by a loop edge.'
+    },
+    {
+      id: 4,
+      title: 'Felt Dampener',
+      targetArea: 10,
+      parPerimeter: 22,
+      L1: 8.0,
+      L2: 8.0,
+      poles: [{ id: 'A', x: -0.9, y: 4.0 }],
+      defaultPole: 0,
+      bars: [
+        { id: 'b1', note: 'C4', type: 'chamber', x: 4.5, y: 2.5, w: 0.85, h: 0.66 },
+        { id: 'b2', note: 'G4', type: 'chamber', x: 7.5, y: 2.5, w: 0.85, h: 0.66 },
+        { id: 'b3', note: 'E4', type: 'strike', x: 6.0, y: 4.0, w: 1.1, h: 0.56, strikeW: 0.95, strikeH: 0.42 }
+      ],
+      dampeners: [
+        { x: 5.15, y: 1.15, w: 1.7, h: 2.7 }
+      ],
+      hint: 'Felt dampeners block edges! Wrap a U-shaped bridge beneath the block along row 4 to hit Area 10.'
+    },
+    {
+      id: 5,
+      title: 'The Pivot Choice',
+      targetArea: 12,
+      parPerimeter: 14,
+      L1: 4.8,
+      L2: 4.8,
+      poles: [
+        { id: 'A', x: -0.9, y: 4.0 },
+        { id: 'B', x: 12.9, y: 4.0 }
+      ],
+      defaultPole: 0,
+      bars: [
+        { id: 'b1', note: 'G4', type: 'chamber', x: 7.5, y: 3.5, w: 1.2, h: 0.66 },
+        { id: 'b2', note: 'C5', type: 'chamber', x: 9.5, y: 3.5, w: 1.2, h: 0.66 }
+      ],
+      dampeners: [],
+      hint: 'Pole A cannot reach C5! Click socket B on the right rim (or press P) to anchor the planimeter closer.'
+    },
+    {
+      id: 6,
+      title: 'Beveled Harmony',
+      targetArea: 10,
+      parPerimeter: 14,
+      L1: 6.0,
+      L2: 6.0,
+      poles: [{ id: 'A', x: 6.0, y: 8.95 }],
+      defaultPole: 0,
+      bars: [
+        { id: 'b1', note: 'D4', type: 'chamber', x: 5.0, y: 3.5, w: 1.1, h: 0.62 },
+        { id: 'b2', note: 'E4', type: 'chamber', x: 6.5, y: 4.4, w: 1.05, h: 0.58 },
+        { id: 'b3', note: 'A4', type: 'strike', x: 7.0, y: 3.0, w: 1.0, h: 0.52, strikeW: 0.72, strikeH: 0.45 }
+      ],
+      dampeners: [
+        { x: 7.35, y: 1.35, w: 1.35, h: 1.35 }
+      ],
+      hint: 'Try a diagonal bevel from (6,2) to (8,4) to slice past the dampener and strike A4 right on the slant.'
+    },
+    {
+      id: 7,
+      title: 'Inner Dead Zone',
+      targetArea: 12,
+      parPerimeter: 16,
+      L1: 4.8,
+      L2: 2.2,
+      poles: [
+        { id: 'A', x: 6.0, y: 4.0 },
+        { id: 'B', x: 0.2, y: 4.0 }
+      ],
+      defaultPole: 1,
+      bars: [
+        { id: 'b1', note: 'C4', type: 'chamber', x: 2.0, y: 2.5, w: 1.1, h: 0.62 },
+        { id: 'b2', note: 'G4', type: 'chamber', x: 2.0, y: 5.5, w: 1.1, h: 0.62 },
+        { id: 'b3', note: 'D5', type: 'strike', x: 3.0, y: 4.0, w: 0.96, h: 0.52, strikeW: 0.78, strikeH: 0.4 }
+      ],
+      dampeners: [],
+      hint: 'Unequal arms create an inner dead-zone ring |L₁−L₂|. Switch to center socket A so all bars sit in the ring!'
+    },
+    {
+      id: 8,
+      title: 'Dual Counterpoint',
+      targetArea: 14,
+      parPerimeter: 22,
+      L1: 5.2,
+      L2: 5.2,
+      poles: [
+        { id: 'A', x: -0.9, y: 2.5 },
+        { id: 'B', x: 12.9, y: 5.5 }
+      ],
+      defaultPole: 0,
+      bars: [
+        { id: 'b1', note: 'E4', type: 'chamber', x: 5.5, y: 4.5, w: 0.85, h: 0.6 },
+        { id: 'b2', note: 'G4', type: 'chamber', x: 9.0, y: 3.5, w: 1.15, h: 0.62 },
+        { id: 'b3', note: 'A4', type: 'strike', x: 7.0, y: 4.0, w: 1.05, h: 0.5, strikeW: 0.85, strikeH: 0.4 },
+        { id: 'b4', note: 'C5', type: 'strike', x: 6.5, y: 6.0, w: 1.05, h: 0.5, strikeW: 0.85, strikeH: 0.4 }
+      ],
+      dampeners: [
+        { x: 6.15, y: 2.15, w: 1.7, h: 1.7 },
+        { x: 8.15, y: 5.15, w: 1.7, h: 1.7 }
+      ],
+      hint: 'Anchor at socket B, dip under the first dampener to strike A4, and drop a foot between x=5..8 to hit C5.'
+    },
+    {
+      id: 9,
+      title: 'Figure-Eight Deduction',
+      targetArea: 8,
+      parPerimeter: 30,
+      L1: 6.6,
+      L2: 6.6,
+      poles: [{ id: 'A', x: 6.0, y: 8.95 }],
+      defaultPole: 0,
+      bars: [
+        { id: 'b1', note: 'C4', type: 'chamber', x: 3.0, y: 3.0, w: 1.35, h: 0.68 },
+        { id: 'b2', note: 'G4', type: 'chamber', x: 8.0, y: 3.0, w: 1.25, h: 0.68 },
+        { id: 'b3', note: 'E4', type: 'strike', x: 6.0, y: 3.0, w: 0.9, h: 0.52, strikeW: 0.72, strikeH: 0.4 }
+      ],
+      dampeners: [],
+      hint: 'Cross your path at (6,3) into a bowtie figure-8! Left lobe (+18) minus right lobe (−10) measures net Area 8.'
+    },
+      {
+        id: 10,
+        title: "Luthier's Concerto",
+        targetArea: 16,
+        parPerimeter: 20,
+        L1: 6.2,
+        L2: 3.4,
+        poles: [
+          { id: 'A', x: -0.9, y: 4.0 },
+          { id: 'B', x: 6.0, y: 8.95 },
+          { id: 'C', x: 12.9, y: 4.0 }
+        ],
+        defaultPole: 0,
+        bars: [
+          { id: 'b1', note: 'C4', type: 'chamber', x: 4.0, y: 3.5, w: 1.0, h: 0.6 },
+          { id: 'b2', note: 'E4', type: 'chamber', x: 6.0, y: 4.5, w: 1.0, h: 0.6 },
+          { id: 'b3', note: 'G4', type: 'chamber', x: 8.0, y: 3.5, w: 1.0, h: 0.6 },
+          { id: 'b4', note: 'C5', type: 'strike', x: 6.0, y: 2.0, w: 1.15, h: 0.52, strikeW: 0.9, strikeH: 0.4 }
+        ],
+        dampeners: [
+          { x: 3.15, y: 5.15, w: 1.7, h: 1.2 },
+          { x: 7.15, y: 5.15, w: 1.7, h: 1.2 }
+        ],
+        hint: 'Socket B frames all four bars inside the annulus. Trace a plus-cross shape (Area 16) between the dampeners up to C5!'
+      }
+  ]);
+
+  const FREEPLAY_BARS = Object.freeze([
+    { id: 'fp0', note: 'C4', type: 'free', x: 2.0, y: 4.0, w: 0.85, h: 3.8 },
+    { id: 'fp1', note: 'D4', type: 'free', x: 3.3, y: 4.0, w: 0.85, h: 3.45 },
+    { id: 'fp2', note: 'E4', type: 'free', x: 4.6, y: 4.0, w: 0.85, h: 3.1 },
+    { id: 'fp3', note: 'G4', type: 'free', x: 5.9, y: 4.0, w: 0.85, h: 2.8 },
+    { id: 'fp4', note: 'A4', type: 'free', x: 7.2, y: 4.0, w: 0.85, h: 2.5 },
+    { id: 'fp5', note: 'C5', type: 'free', x: 8.5, y: 4.0, w: 0.85, h: 2.25 },
+    { id: 'fp6', note: 'D5', type: 'free', x: 9.8, y: 4.0, w: 0.85, h: 2.0 }
+  ]);
+
+  /* -------------------------------------------------------------------
+     6. FX SYSTEM — Ripples, Golden Dust, Floating Labels & Bar Vibration
+     ------------------------------------------------------------------- */
+  class FXSystem {
+    constructor() {
+      this.ripples = [];
+      this.particles = [];
+      this.labels = [];
+      this.barVib = new Map();
+      this.shakeTime = 0;
+      this.shakeMag = 0;
+    }
+
+    reset() {
+      this.ripples.length = 0;
+      this.particles.length = 0;
+      this.labels.length = 0;
+      this.barVib.clear();
+      this.shakeTime = 0;
+      this.shakeMag = 0;
+    }
+
+    triggerBarVibration(barId, strength = 1.0) {
+      this.barVib.set(barId, { amp: Math.min(1.6, strength), phase: 0 });
+    }
+
+    getBarOffset(barId) {
+      const v = this.barVib.get(barId);
+      if (!v || v.amp < 0.01) return 0;
+      return Math.sin(v.phase * 46) * v.amp * 4.2;
+    }
+
+    getBarGlow(barId) {
+      const v = this.barVib.get(barId);
+      if (!v) return 0;
+      return Math.min(1, v.amp);
+    }
+
+    spawnRipple(gx, gy, color = '#f6d88a', maxRadius = 1.4) {
+      const p = gridToWorld(gx, gy);
+      this.ripples.push({
+        x: p.x, y: p.y,
+        r: 8, maxR: maxRadius * Config.CELL,
+        alpha: 0.9, color
+      });
+    }
+
+    spawnSparks(gx, gy, count = 12, color = '#f6d88a') {
+      const p = gridToWorld(gx, gy);
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 40 + Math.random() * 140;
+        this.particles.push({
+          x: p.x, y: p.y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 20,
+          life: 0.45 + Math.random() * 0.4,
+          maxLife: 0.85,
+          size: 2 + Math.random() * 3.5,
+          color
+        });
+      }
+    }
+
+    spawnLabel(gx, gy, text, color = '#f6d88a', scale = 1.0) {
+      const p = gridToWorld(gx, gy);
+      this.labels.push({
+        x: p.x, y: p.y - 10,
+        text, color, scale,
+        life: 1.05, maxLife: 1.05
+      });
+    }
+
+    shake(mag = 6, duration = 0.22) {
+      this.shakeMag = Math.max(this.shakeMag, mag);
+      this.shakeTime = Math.max(this.shakeTime, duration);
+    }
+
+    getShakeOffset() {
+      if (this.shakeTime <= 0) return { x: 0, y: 0 };
+      const k = this.shakeTime / 0.22;
+      return {
+        x: (Math.random() - 0.5) * 2 * this.shakeMag * k,
+        y: (Math.random() - 0.5) * 2 * this.shakeMag * k
+      };
+    }
+
+    update(dt) {
+      for (let i = this.ripples.length - 1; i >= 0; i--) {
+        const r = this.ripples[i];
+        r.r = MathUtil.lerp(r.r, r.maxR, Math.min(1, dt * 6.5));
+        r.alpha -= dt * 1.35;
+        if (r.alpha <= 0) this.ripples.splice(i, 1);
+      }
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.94;
+        p.vy = p.vy * 0.94 + 90 * dt;
+        p.life -= dt;
+        if (p.life <= 0) this.particles.splice(i, 1);
+      }
+      for (let i = this.labels.length - 1; i >= 0; i--) {
+        const l = this.labels[i];
+        l.y -= 34 * dt;
+        l.life -= dt;
+        if (l.life <= 0) this.labels.splice(i, 1);
+      }
+      for (const [id, v] of this.barVib.entries()) {
+        v.phase += dt;
+        v.amp *= Math.pow(0.06, dt);
+        if (v.amp < 0.01) this.barVib.delete(id);
+      }
+      if (this.shakeTime > 0) {
+        this.shakeTime = Math.max(0, this.shakeTime - dt);
+      }
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     7. GAME STATE MANAGER — FSM, Persistence, Scoring & UI Sync
+     ------------------------------------------------------------------- */
+  class GameStateManager {
+    constructor(audio, fx, ui) {
+      this.audio = audio;
+      this.fx = fx;
+      this.ui = ui;
+
+      this.mode = 'MENU'; // MENU | LEVEL_SELECT | PLAYING | PAUSED | LEVEL_COMPLETE | FREEPLAY
+      this.prevMode = 'MENU';
+      this.levelIndex = 0;
+      this.level = LevelLibrary[0];
+
+      // Active trace state
+      this.poleIndex = 0;
+      this.polePos = { x: -0.9, y: 4.0 };
+      this.L1 = 8.0;
+      this.L2 = 8.0;
+      this.vertices = [];
+      this.closed = false;
+      this.undoCount = 0;
+      this.activeBars = new Set();
+
+      // Pointer & planimeter smoothing
+      this.cursorGrid = { x: 5.5, y: 3.5 };
+      this.tracerGrid = { x: 5.5, y: 3.5 };
+      this.hoverPeg = null;
+      this.hoverPole = -1;
+      this.hoverStatus = { ok: true, reason: '' };
+      this.isDragging = false;
+      this.movingPoleMode = false;
+
+      // Wheel rotation tracks accumulated Green's theorem area!
+      this.wheelAngle = 0;
+      this.displayArea = 0;
+      this.lastTickUnit = 0;
+      this.winTimer = null;
+
+      // Freeplay bars copy
+      this.freeplayPoles = [
+        { id: 'A', x: -0.9, y: 4.0 },
+        { id: 'B', x: 6.0, y: 8.95 },
+        { id: 'C', x: 12.9, y: 4.0 }
+      ];
+
+      // Load persistent progress
+      this.save = this.loadSave();
+      this.audio.setMuted(!!this.save.muted);
+      this.syncMuteUI();
+      this.setMode('MENU');
+    }
+
+    loadSave() {
+      try {
+        const raw = localStorage.getItem(Config.SAVE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return {
+            stars: parsed.stars || {},
+            muted: !!parsed.muted
+          };
+        }
+      } catch (_) {}
+      return { stars: {}, muted: false };
+    }
+
+    persistSave() {
+      try {
+        localStorage.setItem(Config.SAVE_KEY, JSON.stringify(this.save));
+      } catch (_) {}
+    }
+
+    getTotalStars() {
+      return Object.values(this.save.stars).reduce((s, n) => s + (n || 0), 0);
+    }
+
+    getActivePoles() {
+      return this.mode === 'FREEPLAY' ? this.freeplayPoles : this.level.poles;
+    }
+
+    getActiveBarsList() {
+      return this.mode === 'FREEPLAY' ? FREEPLAY_BARS : this.level.bars;
+    }
+
+    getActiveDampeners() {
+      return this.mode === 'FREEPLAY' ? [] : this.level.dampeners;
+    }
+
+    cancelPendingWin() {
+      if (this.winTimer) {
+        clearTimeout(this.winTimer);
+        this.winTimer = null;
+      }
+    }
+
+    setMode(newMode) {
+      if (newMode !== 'LEVEL_COMPLETE') {
+        this.cancelPendingWin();
+      }
+      this.prevMode = this.mode;
+      this.mode = newMode;
+
+      const s = this.ui;
+      s.hudTop.classList.toggle('hidden', newMode === 'MENU' || newMode === 'LEVEL_SELECT');
+      s.hudBottom.classList.toggle('hidden', newMode === 'MENU' || newMode === 'LEVEL_SELECT');
+      s.freeplayBar.classList.toggle('hidden', newMode !== 'FREEPLAY');
+      s.overlayMenu.classList.toggle('hidden', newMode !== 'MENU');
+      s.overlayLevels.classList.toggle('hidden', newMode !== 'LEVEL_SELECT');
+      s.overlayPause.classList.toggle('hidden', newMode !== 'PAUSED');
+      s.overlayComplete.classList.toggle('hidden', newMode !== 'LEVEL_COMPLETE');
+
+      if (newMode === 'MENU' || newMode === 'LEVEL_SELECT') {
+        s.hintBanner.classList.add('hidden');
+      }
+      if (newMode === 'LEVEL_SELECT') {
+        this.renderLevelSelectGrid();
+      }
+      this.syncHUD();
+    }
+
+    startLevel(index) {
+      this.levelIndex = MathUtil.clamp(index, 0, LevelLibrary.length - 1);
+      this.level = LevelLibrary[this.levelIndex];
+      this.poleIndex = this.level.defaultPole || 0;
+      const pole = this.level.poles[this.poleIndex];
+      this.polePos = { x: pole.x, y: pole.y };
+      this.L1 = this.level.L1;
+      this.L2 = this.level.L2;
+      this.vertices = [];
+      this.closed = false;
+      this.undoCount = 0;
+      this.activeBars = new Set();
+      this.movingPoleMode = false;
+      this.wheelAngle = 0;
+      this.displayArea = 0;
+      this.lastTickUnit = 0;
+      this.cancelPendingWin();
+      this.fx.reset();
+      this.ui.hintBanner.classList.add('hidden');
+      this.setMode('PLAYING');
+      this.ui.footerStatus.textContent =
+        this.level.poles.length > 1
+          ? 'Tip: Click brass pole sockets (or press P) to reposition the anchor.'
+          : 'Select a starting brass peg to begin tracing.';
+    }
+
+    startFreeplay() {
+      this.level = {
+        id: 0,
+        title: 'Freeplay Lab',
+        targetArea: 0,
+        parPerimeter: 0,
+        poles: this.freeplayPoles,
+        bars: FREEPLAY_BARS,
+        dampeners: [],
+        hint: 'Trace any closed loop to measure its exact Green\'s Theorem signed area, or click bars directly to play!'
+      };
+      this.poleIndex = 0;
+      this.polePos = { x: this.freeplayPoles[0].x, y: this.freeplayPoles[0].y };
+      this.L1 = parseFloat(this.ui.sliderL1.value) || 7;
+      this.L2 = parseFloat(this.ui.sliderL2.value) || 6.5;
+      this.vertices = [];
+      this.closed = false;
+      this.activeBars = new Set();
+      this.movingPoleMode = false;
+      this.fx.reset();
+      this.ui.hintBanner.classList.add('hidden');
+      this.setMode('FREEPLAY');
+      this.ui.footerStatus.textContent = 'Freeplay: Tap rosewood bars to jam, or trace loops to measure area.';
+    }
+
+    togglePause() {
+      if (this.mode === 'PLAYING' || this.mode === 'FREEPLAY') {
+        this.resumeTarget = this.mode;
+        this.setMode('PAUSED');
+      } else if (this.mode === 'PAUSED') {
+        this.setMode(this.resumeTarget || 'PLAYING');
+      }
+    }
+
+    toggleHint() {
+      if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
+      const hidden = this.ui.hintBanner.classList.contains('hidden');
+      if (hidden) {
+        this.ui.hintText.textContent = this.level.hint;
+        this.ui.hintBanner.classList.remove('hidden');
+        this.ui.btnHint.classList.add('active');
+      } else {
+        this.ui.hintBanner.classList.add('hidden');
+        this.ui.btnHint.classList.remove('active');
+      }
+    }
+
+    toggleMute() {
+      this.save.muted = !this.save.muted;
+      this.audio.setMuted(this.save.muted);
+      this.persistSave();
+      this.syncMuteUI();
+    }
+
+    syncMuteUI() {
+      this.ui.iconSoundOn.classList.toggle('hidden', this.save.muted);
+      this.ui.iconSoundOff.classList.toggle('hidden', !this.save.muted);
+      this.ui.btnMute.classList.toggle('active', !this.save.muted);
+    }
+
+    switchPole(targetIndex = null) {
+      if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
+      const poles = this.getActivePoles();
+      if (!poles || poles.length <= 1) {
+        this.fx.spawnLabel(this.polePos.x, this.polePos.y, '1 socket', '#e5c17b', 0.9);
+        return;
+      }
+      const next = targetIndex !== null ? targetIndex : (this.poleIndex + 1) % poles.length;
+      if (next === this.poleIndex) return;
+      this.poleIndex = next;
+      this.polePos = { x: poles[next].x, y: poles[next].y };
+      // Clear current trace since switching anchor resets measurement reference
+      if (this.vertices.length > 0) {
+        this.cancelPendingWin();
+        this.vertices = [];
+        this.closed = false;
+        this.activeBars.clear();
+      }
+      this.audio.playPoleClack();
+      this.fx.spawnRipple(this.polePos.x, this.polePos.y, '#f6d88a', 1.2);
+      this.fx.spawnLabel(this.polePos.x, this.polePos.y, `Pole ${poles[next].id}`, '#f6d88a', 0.95);
+      this.ui.footerStatus.textContent = `Anchored at brass socket ${poles[next].id}.`;
+      this.syncHUD();
+    }
+
+    clearLoop() {
+      if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
+      this.cancelPendingWin();
+      this.vertices = [];
+      this.closed = false;
+      this.activeBars.clear();
+      this.lastTickUnit = 0;
+      this.winTimer = null;
+      this.audio.playPoleClack();
+      this.ui.footerStatus.textContent = 'Loop cleared. Pick a starting peg.';
+      this.syncHUD();
+    }
+
+    undoVertex() {
+      if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
+      this.cancelPendingWin();
+      if (this.closed) {
+        this.closed = false;
+      } else if (this.vertices.length > 0) {
+        this.vertices.pop();
+        this.undoCount++;
+      } else {
+        return;
+      }
+      this.recomputeActiveBars(false);
+      this.audio.playPeg(Math.max(0, this.vertices.length - 1));
+      this.syncHUD();
+    }
+
+    /** Current signed area & perimeter */
+    getCurrentMetrics() {
+      const closedLoop = this.closed && this.vertices.length >= 3;
+      const previewArea = this.vertices.length >= 3 ? MathUtil.polygonSignedArea(this.vertices) : 0;
+      const perim = MathUtil.polygonPerimeter(this.vertices, closedLoop);
+      return {
+        signedArea: previewArea,
+        absArea: Math.abs(previewArea),
+        perimeter: perim,
+        closed: closedLoop
+      };
+    }
+
+    /** Projected metrics if cursor hovers over a valid peg */
+    getProjectedMetrics() {
+      if (this.closed || !this.hoverPeg || this.vertices.length === 0) return null;
+      const last = this.vertices[this.vertices.length - 1];
+      if (last.x === this.hoverPeg.x && last.y === this.hoverPeg.y) return null;
+      const isClosing = this.vertices.length >= 3 &&
+        this.hoverPeg.x === this.vertices[0].x &&
+        this.hoverPeg.y === this.vertices[0].y;
+      const pts = isClosing ? this.vertices : [...this.vertices, this.hoverPeg];
+      const area = pts.length >= 3 ? MathUtil.polygonSignedArea(pts) : 0;
+      const perim = MathUtil.polygonPerimeter(pts, true);
+      return { signedArea: area, absArea: Math.abs(area), perimeter: perim, isClosing };
+    }
+
+    recomputeActiveBars(playAudio = true) {
+      const bars = this.getActiveBarsList();
+      const prev = this.activeBars;
+      const next = CollisionSystem.evaluateBars(this.vertices, bars, this.closed);
+      if (playAudio) {
+        for (const id of next) {
+          if (!prev.has(id)) {
+            const b = bars.find(x => x.id === id);
+            if (b) {
+              this.audio.playNote(b.note, 0.52);
+              this.fx.triggerBarVibration(b.id, 1.15);
+              this.fx.spawnRipple(b.x, b.y, '#f6d88a', 1.15);
+              this.fx.spawnSparks(b.x, b.y, 10, '#f6d88a');
+              this.fx.spawnLabel(b.x, b.y, b.note, '#fff0c2', 1.0);
+            }
+          }
+        }
+      }
+      this.activeBars = next;
+    }
+
+    handlePegClick(peg) {
+      if (this.mode !== 'PLAYING' && this.mode !== 'FREEPLAY') return;
+      this.audio.unlock();
+
+      // If previous loop is closed, clicking a new peg starts a fresh trace cleanly
+      if (this.closed) {
+        this.vertices = [];
+        this.closed = false;
+        this.activeBars.clear();
+      }
+
+      // Check reachability for first peg
+      if (this.vertices.length === 0) {
+        const reach = CollisionSystem.isPointInReach(peg, this.polePos, this.L1, this.L2);
+        if (!reach.ok) {
+          this.audio.playMuteThud();
+          this.fx.shake(4, 0.14);
+          this.fx.spawnLabel(peg.x, peg.y, reach.reason, '#e87a64', 0.92);
+          this.ui.footerStatus.textContent = reach.reason;
+          return;
+        }
+        this.vertices.push({ x: peg.x, y: peg.y });
+        this.audio.playPeg(0);
+        this.fx.spawnRipple(peg.x, peg.y, '#f2cf7e', 0.7);
+        this.ui.footerStatus.textContent = 'Continue tracing pegs, then click the gold start peg to close.';
+        this.syncHUD();
+        return;
+      }
+
+      const last = this.vertices[this.vertices.length - 1];
+      if (last.x === peg.x && last.y === peg.y) {
+        // Clicking the last peg gently undoes it
+        this.undoVertex();
+        return;
+      }
+
+      // Validate segment against planimeter annulus, pole pin, and felt dampeners
+      const check = CollisionSystem.validateSegment(
+        last, peg, this.polePos, this.L1, this.L2, this.getActiveDampeners()
+      );
+      if (!check.ok) {
+        this.audio.playMuteThud();
+        this.fx.shake(6, 0.18);
+        this.fx.spawnLabel(peg.x, peg.y, check.reason, '#e87a64', 0.95);
+        this.ui.footerStatus.textContent = check.reason;
+        return;
+      }
+
+      // Closing the loop onto starting peg!
+      const start = this.vertices[0];
+      if (this.vertices.length >= 3 && peg.x === start.x && peg.y === start.y) {
+        this.closed = true;
+        this.recomputeActiveBars(true);
+        this.onLoopClosed();
+        this.syncHUD();
+        return;
+      }
+
+      // Prevent adding duplicate consecutive vertices or revisiting start too early
+      if (this.vertices.length < 3 && peg.x === start.x && peg.y === start.y) {
+        this.fx.spawnLabel(peg.x, peg.y, 'Need 3+ pegs', '#f2cf7e', 0.85);
+        return;
+      }
+
+      this.vertices.push({ x: peg.x, y: peg.y });
+      this.audio.playPeg(this.vertices.length - 1);
+      this.fx.spawnRipple(peg.x, peg.y, '#c99b49', 0.6);
+
+      // Immediate feedback for any Strike Bars crossed by this segment!
+      const bars = this.getActiveBarsList();
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        if ((b.type === 'strike' || b.type === 'free') && CollisionSystem.doesSegmentStrikeBar(last, peg, b)) {
+          this.audio.playNote(b.note, 0.56);
+          this.fx.triggerBarVibration(b.id, 1.3);
+          this.fx.spawnRipple(b.x, b.y, '#49c496', 1.2);
+          this.fx.spawnSparks(b.x, b.y, 10, '#f6d88a');
+          this.fx.spawnLabel(b.x, b.y, b.note, '#a8f5d6', 1.0);
+          this.activeBars.add(b.id);
+        }
+      }
+
+      this.recomputeActiveBars(true);
+      this.syncHUD();
+    }
+
+    onLoopClosed() {
+      const m = this.getCurrentMetrics();
+      const absA = m.absArea;
+      const center = this.computeCentroid();
+
+      if (this.mode === 'FREEPLAY') {
+        const signStr = m.signedArea >= 0 ? '+' : '−';
+        this.fx.spawnLabel(center.x, center.y, `${signStr}${MathUtil.formatArea(absA)} u²`, '#f6d88a', 1.25);
+        this.audio.playVictoryChord([...this.activeBars].map(id => {
+          const b = FREEPLAY_BARS.find(x => x.id === id);
+          return b ? b.note : 'C4';
+        }));
+        this.ui.footerStatus.textContent = `Measured signed area: ${signStr}${MathUtil.formatArea(absA)} u² · Perimeter ${MathUtil.formatArea(m.perimeter)}`;
+        return;
+      }
+
+      const target = this.level.targetArea;
+      const areaMatch = Math.abs(absA - target) < 0.02;
+      const requiredBars = this.level.bars;
+      const allBarsLit = requiredBars.every(b => this.activeBars.has(b.id));
+
+      if (areaMatch && allBarsLit) {
+        // Level won! Compute 1–3 golden tuning stars
+        const perim = m.perimeter;
+        let stars = 1;
+        if (perim <= this.level.parPerimeter + 2.5) stars = 2;
+        if (perim <= this.level.parPerimeter + 0.15) stars = 3;
+
+        const prevBest = this.save.stars[this.level.id] || 0;
+        if (stars > prevBest) {
+          this.save.stars[this.level.id] = stars;
+          this.persistSave();
+        }
+
+        // Play victorious chord arpeggio!
+        const notes = requiredBars.map(b => b.note);
+        this.audio.playVictoryChord(notes);
+        for (const b of requiredBars) {
+          this.fx.triggerBarVibration(b.id, 1.55);
+          this.fx.spawnRipple(b.x, b.y, '#f6d88a', 1.8);
+          this.fx.spawnSparks(b.x, b.y, 18, '#f6d88a');
+        }
+        this.fx.spawnLabel(center.x, center.y, `EXACT ${target} u²!`, '#a8f5d6', 1.35);
+
+        // Populate Complete Modal & present after brief celebration beat
+        this.ui.completeEyebrow.textContent =
+          this.levelIndex === LevelLibrary.length - 1 ? 'Grand Concerto Complete!' : 'Folio Harmonized';
+        this.ui.completeTitle.textContent = this.level.title;
+        this.ui.completeStars.innerHTML = [1, 2, 3].map(s =>
+          s <= stars ? '<span class="star-on">★</span>' : '<span>★</span>'
+        ).join('');
+        this.ui.statArea.textContent = `${MathUtil.formatArea(absA)} u²`;
+        this.ui.statLen.textContent = `${MathUtil.formatArea(perim)} / ${this.level.parPerimeter}`;
+        this.ui.statChord.textContent = notes.join(' · ');
+        this.ui.btnNextLevel.textContent =
+          this.levelIndex === LevelLibrary.length - 1 ? 'Play Again' : 'Next Folio';
+
+        this.cancelPendingWin();
+        const wonLevelId = this.level.id;
+        this.winTimer = setTimeout(() => {
+          this.winTimer = null;
+          if (this.mode === 'PLAYING' && this.closed && this.level.id === wonLevelId) {
+            this.setMode('LEVEL_COMPLETE');
+          }
+        }, 780);
+      } else {
+        // Helpful diagnostic message!
+        this.audio.playIncompleteClose();
+        this.fx.shake(4, 0.14);
+        if (!areaMatch && !allBarsLit) {
+          const diff = MathUtil.roundClean(absA - target);
+          const sign = diff > 0 ? `+${MathUtil.formatArea(diff)}` : MathUtil.formatArea(diff);
+          this.ui.footerStatus.textContent = `Area ${MathUtil.formatArea(absA)} (${sign}) & missing bar chimes — press Z to adjust.`;
+          this.fx.spawnLabel(center.x, center.y, `${MathUtil.formatArea(absA)} / ${target} u²`, '#f2cf7e', 1.15);
+        } else if (!areaMatch) {
+          const diff = MathUtil.roundClean(absA - target);
+          const sign = diff > 0 ? `+${MathUtil.formatArea(diff)}` : MathUtil.formatArea(diff);
+          this.ui.footerStatus.textContent = `Bars harmonized! Adjust area by ${sign} u² (press Z to undo).`;
+          this.fx.spawnLabel(center.x, center.y, `Need ${target} u² (${sign})`, '#f2cf7e', 1.15);
+        } else {
+          const missing = requiredBars.filter(b => !this.activeBars.has(b.id)).map(b => b.note).join(', ');
+          this.ui.footerStatus.textContent = `Exact area ${target} u²! Still need chime: ${missing}.`;
+          this.fx.spawnLabel(center.x, center.y, `Miss: ${missing}`, '#e87a64', 1.1);
+        }
+      }
+    }
+
+    computeCentroid() {
+      if (!this.vertices.length) return { x: 6, y: 4 };
+      let sx = 0, sy = 0;
+      for (const p of this.vertices) { sx += p.x; sy += p.y; }
+      return { x: sx / this.vertices.length, y: sy / this.vertices.length };
+    }
+
+    /** Smoothly animates tracer tip and spinning measuring wheel */
+    update(dt) {
+      // Smoothly move tracer tip towards snapped hover peg or cursor
+      const target = (this.hoverPeg && !this.movingPoleMode) ? this.hoverPeg : this.cursorGrid;
+      const k = Math.min(1, dt * 18);
+      this.tracerGrid.x = MathUtil.lerp(this.tracerGrid.x, target.x, k);
+      this.tracerGrid.y = MathUtil.lerp(this.tracerGrid.y, target.y, k);
+
+      // Update measuring wheel smoothly to match accumulated signed area
+      const targetArea = this.vertices.length >= 3
+        ? MathUtil.polygonSignedArea(this.vertices)
+        : 0;
+      this.displayArea = MathUtil.lerp(this.displayArea, targetArea, Math.min(1, dt * 12));
+      this.wheelAngle = this.displayArea * 1.15;
+
+      // Subtle mechanical wheel tick every integer unit crossed
+      const tickUnit = Math.floor(Math.abs(targetArea) + 0.05);
+      if (this.mode === 'PLAYING' || this.mode === 'FREEPLAY') {
+        if (tickUnit !== this.lastTickUnit && this.vertices.length >= 3) {
+          this.audio.playWheelTick(targetArea >= 0);
+          this.lastTickUnit = tickUnit;
+        }
+      }
+    }
+
+    syncHUD() {
+      const ui = this.ui;
+      if (this.mode === 'FREEPLAY') {
+        ui.hudLevelNum.textContent = '∞';
+        ui.hudLevelName.textContent = 'Freeplay Lab';
+        const m = this.getCurrentMetrics();
+        ui.hudAreaVal.textContent = `${m.signedArea >= 0 ? '' : '−'}${MathUtil.formatArea(m.absArea)}`;
+        ui.hudAreaTarget.textContent = '∞';
+        ui.gaugeArea.className = 'gauge';
+        ui.hudLenVal.textContent = MathUtil.formatArea(m.perimeter);
+        ui.hudLenPar.textContent = '∞';
+        ui.gaugeLen.className = 'gauge';
+        ui.hudChimes.innerHTML = '';
+        ui.btnPole.disabled = false;
+        ui.btnUndo.disabled = this.vertices.length === 0;
+        ui.btnClear.disabled = this.vertices.length === 0;
+        return;
+      }
+
+      const lvl = this.level;
+      ui.hudLevelNum.textContent = Config.ROMAN[lvl.id - 1] || lvl.id;
+      ui.hudLevelName.textContent = lvl.title;
+
+      const m = this.getCurrentMetrics();
+      const target = lvl.targetArea;
+      ui.hudAreaVal.textContent = MathUtil.formatArea(m.absArea);
+      ui.hudAreaTarget.textContent = String(target);
+      ui.gaugeArea.classList.toggle('match', Math.abs(m.absArea - target) < 0.02);
+      ui.gaugeArea.classList.toggle('over', m.absArea > target + 0.02);
+
+      ui.hudLenVal.textContent = MathUtil.formatArea(m.perimeter);
+      ui.hudLenPar.textContent = String(lvl.parPerimeter);
+      ui.gaugeLen.classList.toggle('over', m.perimeter > lvl.parPerimeter + 0.15);
+
+      ui.hudChimes.innerHTML = lvl.bars.map(b => {
+        const lit = this.activeBars.has(b.id) ? 'lit' : '';
+        const sym = b.type === 'strike' ? '◆' : '●';
+        return `<span class="chime-pill ${lit}" title="${b.type === 'strike' ? 'Strike bar' : 'Chamber bar'}"><span class="chime-kind">${sym}</span>${b.note}</span>`;
+      }).join('');
+
+      ui.btnUndo.disabled = this.vertices.length === 0;
+      ui.btnClear.disabled = this.vertices.length === 0;
+      ui.btnPole.disabled = !lvl.poles || lvl.poles.length <= 1;
+    }
+
+    renderLevelSelectGrid() {
+      const grid = this.ui.levelsGrid;
+      this.ui.totalStarsBadge.textContent = `★ ${this.getTotalStars()} / ${LevelLibrary.length * 3}`;
+      grid.innerHTML = LevelLibrary.map((lvl, idx) => {
+        const stars = this.save.stars[lvl.id] || 0;
+        const classes = ['level-tile'];
+        if (stars > 0) classes.push('completed');
+        if (idx === this.levelIndex) classes.push('current');
+        const starHtml = [1, 2, 3].map(s =>
+          `<span class="${s <= stars ? 'earned' : ''}">★</span>`
+        ).join('');
+        return `
+          <button class="${classes.join(' ')}" data-level-idx="${idx}">
+            <div class="level-tile-top">
+              <span class="tile-num">${Config.ROMAN[idx]}</span>
+              <span class="tile-stars">${starHtml}</span>
+            </div>
+            <div class="tile-title">${lvl.title}</div>
+            <div class="tile-meta">Area ${lvl.targetArea} u² · ${lvl.bars.length} bar${lvl.bars.length > 1 ? 's' : ''}</div>
+          </button>
+        `;
+      }).join('');
+
+      grid.querySelectorAll('.level-tile').forEach(btn => {
+        btn.addEventListener('click', () => {
+          this.audio.unlock();
+          this.audio.playPeg(2);
+          this.startLevel(parseInt(btn.dataset.levelIdx, 10));
+        });
+      });
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     8. INPUT CONTROLLER — Mouse, Touch Drag, Right-Click & Keyboard
+     ------------------------------------------------------------------- */
+  class InputController {
+    constructor(canvas, state, renderer) {
+      this.canvas = canvas;
+      this.state = state;
+      this.renderer = renderer;
+      this.draggedLastPegKey = null;
+      this.bindEvents();
+    }
+
+    pointerToGrid(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const world = this.renderer.screenToWorld(sx, sy);
+      return worldToGrid(world.x, world.y);
+    }
+
+    updateHover(gx, gy) {
+      const st = this.state;
+      st.cursorGrid.x = MathUtil.clamp(gx, -1.6, Config.GRID_COLS + 1.6);
+      st.cursorGrid.y = MathUtil.clamp(gy, -1.5, Config.GRID_ROWS + 1.5);
+
+      if (st.movingPoleMode && st.mode === 'FREEPLAY') {
+        st.polePos.x = MathUtil.clamp(gx, -1.3, Config.GRID_COLS + 1.3);
+        st.polePos.y = MathUtil.clamp(gy, -1.2, Config.GRID_ROWS + 1.2);
+        return;
+      }
+
+      st.hoverPole = CollisionSystem.findHitPole(gx, gy, st.getActivePoles(), 0.5);
+      st.hoverPeg = st.hoverPole >= 0 ? null : CollisionSystem.findNearestPeg(gx, gy, 0.48);
+
+      if (st.hoverPeg) {
+        if (st.vertices.length > 0 && !st.closed) {
+          const last = st.vertices[st.vertices.length - 1];
+          st.hoverStatus = CollisionSystem.validateSegment(
+            last, st.hoverPeg, st.polePos, st.L1, st.L2, st.getActiveDampeners()
+          );
+        } else {
+          st.hoverStatus = CollisionSystem.isPointInReach(
+            st.hoverPeg, st.polePos, st.L1, st.L2
+          );
+        }
+      } else {
+        st.hoverStatus = { ok: true, reason: '' };
+      }
+    }
+
+    bindEvents() {
+      this.canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+      this.canvas.addEventListener('pointerdown', e => {
+        const st = this.state;
+        if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
+        st.audio.unlock();
+
+        if (e.button === 2) {
+          st.undoVertex();
+          return;
+        }
+
+        const g = this.pointerToGrid(e.clientX, e.clientY);
+        this.updateHover(g.x, g.y);
+
+        // Freeplay custom pole placement mode
+        if (st.movingPoleMode && st.mode === 'FREEPLAY') {
+          st.polePos.x = MathUtil.clamp(g.x, -1.3, Config.GRID_COLS + 1.3);
+          st.polePos.y = MathUtil.clamp(g.y, -1.2, Config.GRID_ROWS + 1.2);
+          st.movingPoleMode = false;
+          st.ui.btnFpPole.classList.remove('active');
+          st.audio.playPoleClack();
+          st.fx.spawnRipple(st.polePos.x, st.polePos.y, '#f6d88a', 1.1);
+          st.ui.footerStatus.textContent = 'Pole anchored! Trace any loop or tap rosewood bars.';
+          return;
+        }
+
+        // Click on a brass pole socket to switch anchor
+        if (st.hoverPole >= 0) {
+          st.switchPole(st.hoverPole);
+          return;
+        }
+
+        // Freeplay direct bar tapping when not near a peg
+        if (st.mode === 'FREEPLAY' && (!st.hoverPeg || st.vertices.length === 0)) {
+          const hitBar = CollisionSystem.findHitBar(g.x, g.y, FREEPLAY_BARS);
+          if (hitBar && (!st.hoverPeg || st.hoverPeg.dist > 0.24)) {
+            st.audio.playNote(hitBar.note, 0.65);
+            st.fx.triggerBarVibration(hitBar.id, 1.5);
+            st.fx.spawnRipple(hitBar.x, hitBar.y, '#f6d88a', 1.2);
+            st.fx.spawnSparks(hitBar.x, hitBar.y, 12, '#f6d88a');
+            st.fx.spawnLabel(hitBar.x, hitBar.y, hitBar.note, '#fff0c2', 1.05);
+            return;
+          }
+        }
+
+        // Click / begin drag on a grid peg
+        if (st.hoverPeg) {
+          st.isDragging = true;
+          this.draggedLastPegKey = `${st.hoverPeg.x},${st.hoverPeg.y}`;
+          st.handlePegClick({ x: st.hoverPeg.x, y: st.hoverPeg.y });
+          try { this.canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+      });
+
+      this.canvas.addEventListener('pointermove', e => {
+        const st = this.state;
+        const g = this.pointerToGrid(e.clientX, e.clientY);
+        this.updateHover(g.x, g.y);
+
+        if (st.isDragging && (st.mode === 'PLAYING' || st.mode === 'FREEPLAY') && !st.closed) {
+          if (st.hoverPeg && st.hoverPeg.dist <= 0.34) {
+            const key = `${st.hoverPeg.x},${st.hoverPeg.y}`;
+            if (key !== this.draggedLastPegKey) {
+              this.draggedLastPegKey = key;
+              st.handlePegClick({ x: st.hoverPeg.x, y: st.hoverPeg.y });
+            }
+          }
+        }
+      });
+
+      const endDrag = () => {
+        this.state.isDragging = false;
+        this.draggedLastPegKey = null;
+      };
+      this.canvas.addEventListener('pointerup', endDrag);
+      this.canvas.addEventListener('pointercancel', endDrag);
+
+      // Keyboard navigation & shortcuts
+      window.addEventListener('keydown', e => {
+        const st = this.state;
+        const key = e.key.toLowerCase();
+
+        if (key === 'm') {
+          st.toggleMute();
+          return;
+        }
+        if (key === 'escape') {
+          if (st.mode === 'PLAYING' || st.mode === 'FREEPLAY' || st.mode === 'PAUSED') {
+            st.togglePause();
+          } else if (st.mode === 'LEVEL_SELECT') {
+            st.setMode('MENU');
+          }
+          return;
+        }
+        if (st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') return;
+
+        if (key === 'z' || key === 'backspace') {
+          e.preventDefault();
+          st.undoVertex();
+        } else if (key === 'r') {
+          st.clearLoop();
+        } else if (key === 'p') {
+          st.switchPole();
+        } else if (key === 'h') {
+          st.toggleHint();
+        } else if (key === 'arrowleft' || key === 'a') {
+          e.preventDefault();
+          this.nudgeKeyboardPeg(-1, 0);
+        } else if (key === 'arrowright' || key === 'd') {
+          e.preventDefault();
+          this.nudgeKeyboardPeg(1, 0);
+        } else if (key === 'arrowup' || key === 'w') {
+          e.preventDefault();
+          this.nudgeKeyboardPeg(0, -1);
+        } else if (key === 'arrowdown' || key === 's') {
+          e.preventDefault();
+          this.nudgeKeyboardPeg(0, 1);
+        } else if (key === ' ' || key === 'enter') {
+          e.preventDefault();
+          const peg = st.hoverPeg || CollisionSystem.findNearestPeg(st.cursorGrid.x, st.cursorGrid.y, 1.0);
+          if (peg) st.handlePegClick({ x: peg.x, y: peg.y });
+        }
+      });
+    }
+
+    nudgeKeyboardPeg(dx, dy) {
+      const st = this.state;
+      const base = st.hoverPeg || {
+        x: MathUtil.clamp(Math.round(st.cursorGrid.x), 0, Config.GRID_COLS),
+        y: MathUtil.clamp(Math.round(st.cursorGrid.y), 0, Config.GRID_ROWS)
+      };
+      const nx = MathUtil.clamp(base.x + dx, 0, Config.GRID_COLS);
+      const ny = MathUtil.clamp(base.y + dy, 0, Config.GRID_ROWS);
+      this.updateHover(nx, ny);
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     9. RENDERING SYSTEM — Procedural Textures + Brass Planimeter Art
+     ------------------------------------------------------------------- */
+  class RenderingSystem {
+    constructor(canvas, state, fx) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.state = state;
+      this.fx = fx;
+
+      // Responsive transform (world 1200x760 letterboxed smoothly inside viewport)
+      this.dpr = 1;
+      this.viewW = Config.WORLD_W;
+      this.viewH = Config.WORLD_H;
+      this.scale = 1;
+      this.offsetX = 0;
+      this.offsetY = 0;
+
+      // Offscreen procedural textures for 60fps rich craft look
+      this.textures = {};
+      this.buildProceduralTextures();
+    }
+
+    buildProceduralTextures() {
+      // 1. Warm Parchment Drafting Mat Texture
+      const pc = document.createElement('canvas');
+      pc.width = Config.WORLD_W;
+      pc.height = Config.WORLD_H;
+      const pctx = pc.getContext('2d');
+
+      // Subtle outer walnut table desk around drafting mat
+      const deskGrad = pctx.createRadialGradient(600, 380, 260, 600, 380, 760);
+      deskGrad.addColorStop(0, '#3e291c');
+      deskGrad.addColorStop(1, '#1a110b');
+      pctx.fillStyle = deskGrad;
+      pctx.fillRect(0, 0, Config.WORLD_W, Config.WORLD_H);
+
+      // Horizontal walnut woodgrain streaks on table rim
+      pctx.save();
+      pctx.globalAlpha = 0.08;
+      for (let i = 0; i < 65; i++) {
+        pctx.strokeStyle = i % 2 ? '#c49762' : '#0b0604';
+        pctx.lineWidth = 1 + Math.random() * 2.5;
+        pctx.beginPath();
+        const y = Math.random() * Config.WORLD_H;
+        pctx.moveTo(0, y);
+        pctx.bezierCurveTo(380, y + (Math.random() - 0.5) * 16, 820, y + (Math.random() - 0.5) * 16, 1200, y);
+        pctx.stroke();
+      }
+      pctx.restore();
+
+      // Main parchment vellum mat shadow & body
+      const matX = Config.ORIGIN_X - 42;
+      const matY = Config.ORIGIN_Y - 38;
+      const matW = Config.GRID_COLS * Config.CELL + 84;
+      const matH = Config.GRID_ROWS * Config.CELL + 76;
+
+      pctx.save();
+      pctx.shadowColor = 'rgba(0,0,0,0.58)';
+      pctx.shadowBlur = 32;
+      pctx.shadowOffsetY = 10;
+      const matGrad = pctx.createLinearGradient(matX, matY, matX + matW, matY + matH);
+      matGrad.addColorStop(0, '#f8efe0');
+      matGrad.addColorStop(0.55, '#f2e4c9');
+      matGrad.addColorStop(1, '#e7d4b1');
+      pctx.fillStyle = matGrad;
+      this.roundRectPath(pctx, matX, matY, matW, matH, 16);
+      pctx.fill();
+      pctx.restore();
+
+      // Subtle paper fiber speckles
+      pctx.save();
+      pctx.globalAlpha = 0.045;
+      for (let i = 0; i < 900; i++) {
+        pctx.fillStyle = i % 3 === 0 ? '#8c693e' : '#5e4326';
+        pctx.fillRect(
+          matX + Math.random() * matW,
+          matY + Math.random() * matH,
+          1.5, 1.5
+        );
+      }
+      pctx.restore();
+
+      // Brass double hairline drafting border
+      pctx.strokeStyle = '#9c7132';
+      pctx.lineWidth = 2.5;
+      this.roundRectPath(pctx, matX + 5, matY + 5, matW - 10, matH - 10, 13);
+      pctx.stroke();
+      pctx.strokeStyle = 'rgba(125, 87, 29, 0.45)';
+      pctx.lineWidth = 1;
+      this.roundRectPath(pctx, matX + 11, matY + 11, matW - 22, matH - 22, 10);
+      pctx.stroke();
+
+      // Four decorative brass corner rivets
+      const corners = [
+        [matX + 20, matY + 20],
+        [matX + matW - 20, matY + 20],
+        [matX + matW - 20, matY + matH - 20],
+        [matX + 20, matY + matH - 20]
+      ];
+      for (const [cx, cy] of corners) {
+        pctx.fillStyle = '#c99b49';
+        pctx.beginPath();
+        pctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+        pctx.fill();
+        pctx.fillStyle = '#ffe5a3';
+        pctx.beginPath();
+        pctx.arc(cx - 1.2, cy - 1.2, 1.5, 0, Math.PI * 2);
+        pctx.fill();
+      }
+
+      // Faint vintage compass rose watermark in center
+      const cx0 = Config.ORIGIN_X + Config.GRID_COLS * Config.CELL * 0.5;
+      const cy0 = Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL * 0.5;
+      pctx.save();
+      pctx.translate(cx0, cy0);
+      pctx.strokeStyle = 'rgba(130, 96, 52, 0.09)';
+      pctx.lineWidth = 1.4;
+      pctx.beginPath();
+      pctx.arc(0, 0, 185, 0, Math.PI * 2);
+      pctx.stroke();
+      pctx.beginPath();
+      pctx.arc(0, 0, 174, 0, Math.PI * 2);
+      pctx.stroke();
+      for (let i = 0; i < 16; i++) {
+        const ang = (i * Math.PI) / 8;
+        const rIn = i % 2 === 0 ? 155 : 165;
+        pctx.beginPath();
+        pctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
+        pctx.lineTo(Math.cos(ang) * 185, Math.sin(ang) * 185);
+        pctx.stroke();
+      }
+      pctx.restore();
+
+      // Engraved drafting gridlines & axis ruler ticks
+      pctx.strokeStyle = 'rgba(115, 84, 48, 0.14)';
+      pctx.lineWidth = 1;
+      for (let c = 0; c <= Config.GRID_COLS; c++) {
+        const x = Config.ORIGIN_X + c * Config.CELL;
+        pctx.beginPath();
+        pctx.moveTo(x, Config.ORIGIN_Y);
+        pctx.lineTo(x, Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL);
+        pctx.stroke();
+      }
+      for (let r = 0; r <= Config.GRID_ROWS; r++) {
+        const y = Config.ORIGIN_Y + r * Config.CELL;
+        pctx.beginPath();
+        pctx.moveTo(Config.ORIGIN_X, y);
+        pctx.lineTo(Config.ORIGIN_X + Config.GRID_COLS * Config.CELL, y);
+        pctx.stroke();
+      }
+
+      // Ruler numbers along top & left margins
+      pctx.fillStyle = 'rgba(92, 66, 38, 0.52)';
+      pctx.font = '600 10.5px ui-monospace, Consolas, monospace';
+      pctx.textAlign = 'center';
+      pctx.textBaseline = 'middle';
+      for (let c = 0; c <= Config.GRID_COLS; c++) {
+        pctx.fillText(String(c), Config.ORIGIN_X + c * Config.CELL, Config.ORIGIN_Y - 19);
+      }
+      for (let r = 0; r <= Config.GRID_ROWS; r++) {
+        pctx.fillText(String(r), Config.ORIGIN_X - 21, Config.ORIGIN_Y + r * Config.CELL);
+      }
+
+      this.textures.board = pc;
+
+      // 2. Coral Diagonal Hatch Pattern for negative winding lobes!
+      const hc = document.createElement('canvas');
+      hc.width = 16;
+      hc.height = 16;
+      const hctx = hc.getContext('2d');
+      hctx.fillStyle = 'rgba(204, 85, 61, 0.22)';
+      hctx.fillRect(0, 0, 16, 16);
+      hctx.strokeStyle = 'rgba(182, 62, 40, 0.45)';
+      hctx.lineWidth = 2;
+      hctx.beginPath();
+      hctx.moveTo(-4, 16);
+      hctx.lineTo(16, -4);
+      hctx.moveTo(4, 20);
+      hctx.lineTo(20, 4);
+      hctx.stroke();
+      this.textures.coralHatch = this.ctx.createPattern(hc, 'repeat');
+
+      // 3. Dead-zone delicate brass crosshatch
+      const dc = document.createElement('canvas');
+      dc.width = 14;
+      dc.height = 14;
+      const dctx = dc.getContext('2d');
+      dctx.fillStyle = 'rgba(140, 56, 38, 0.08)';
+      dctx.fillRect(0, 0, 14, 14);
+      dctx.strokeStyle = 'rgba(140, 56, 38, 0.24)';
+      dctx.lineWidth = 1;
+      dctx.beginPath();
+      dctx.moveTo(0, 14);
+      dctx.lineTo(14, 0);
+      dctx.stroke();
+      this.textures.deadZoneHatch = this.ctx.createPattern(dc, 'repeat');
+    }
+
+    resize() {
+      const parent = this.canvas.parentElement;
+      if (!parent) return;
+      const rect = parent.getBoundingClientRect();
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.viewW = Math.max(1, rect.width);
+      this.viewH = Math.max(1, rect.height);
+      this.canvas.width = Math.floor(this.viewW * this.dpr);
+      this.canvas.height = Math.floor(this.viewH * this.dpr);
+
+      const scaleX = this.viewW / Config.WORLD_W;
+      const scaleY = this.viewH / Config.WORLD_H;
+      this.scale = Math.min(scaleX, scaleY);
+      this.offsetX = (this.viewW - Config.WORLD_W * this.scale) * 0.5;
+      this.offsetY = (this.viewH - Config.WORLD_H * this.scale) * 0.5;
+    }
+
+    screenToWorld(sx, sy) {
+      return {
+        x: (sx - this.offsetX) / this.scale,
+        y: (sy - this.offsetY) / this.scale
+      };
+    }
+
+    roundRectPath(ctx, x, y, w, h, r) {
+      const rad = Math.min(r, w * 0.5, h * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(x + rad, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rad);
+      ctx.arcTo(x + w, y + h, x, y + h, rad);
+      ctx.arcTo(x, y + h, x, y, rad);
+      ctx.arcTo(x, y, x + w, y, rad);
+      ctx.closePath();
+    }
+
+    render(time, ambientDemo = null) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+      // Ambient dark walnut fill outside letterbox
+      const bg = ctx.createRadialGradient(
+        this.viewW * 0.5, this.viewH * 0.45, 80,
+        this.viewW * 0.5, this.viewH * 0.5, Math.max(this.viewW, this.viewH) * 0.72
+      );
+      bg.addColorStop(0, '#362318');
+      bg.addColorStop(1, '#120b07');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+      const shake = this.fx.getShakeOffset();
+      ctx.translate(this.offsetX + shake.x * this.scale, this.offsetY + shake.y * this.scale);
+      ctx.scale(this.scale, this.scale);
+
+      // 1. Cached Drafting Board & Table Surface
+      ctx.drawImage(this.textures.board, 0, 0);
+
+      const isMenuBg = this.state.mode === 'MENU' || this.state.mode === 'LEVEL_SELECT';
+
+      if (isMenuBg && ambientDemo) {
+        this.renderAmbientDemo(ctx, time, ambientDemo);
+      } else {
+        // 2. Planimeter Reachability Annulus & Inner Dead Zone
+        this.renderReachability(ctx, time);
+
+        // 3. Felt Dampener Obstacles
+        this.renderDampeners(ctx);
+
+        // 4. Signed Enclosed Area Fill (emerald + vs coral hatched -)
+        this.renderAreaFill(ctx);
+
+        // 5. Grid Peg Nodes
+        this.renderPegs(ctx, time);
+
+        // 6. Rosewood Marimba Bars (with nodal pins & damped vibration!)
+        this.renderMarimbaBars(ctx, time);
+
+        // 7. Traced Loop Edges & Closing Preview Line
+        this.renderLoopPath(ctx, time);
+
+        // 8. Expanding Ripple Rings & Sparkles
+        this.renderFX(ctx);
+
+        // 9. Brass Pole Sockets
+        this.renderPoleSockets(ctx, time);
+
+        // 10. Articulated Polar Planimeter Mechanism (2-Bone IK + Spinning Wheel!)
+        this.renderPlanimeter(
+          ctx,
+          this.state.polePos,
+          this.state.tracerGrid,
+          this.state.L1,
+          this.state.L2,
+          this.state.wheelAngle,
+          this.state.displayArea
+        );
+
+        // 11. Floating Live Projection Badge near Hover Peg
+        this.renderHoverBadge(ctx);
+      }
+
+      ctx.restore();
+    }
+
+    renderAmbientDemo(ctx, time, demo) {
+      // Gentle living figure-8 rosewood marimba backdrop on Menu!
+      const bars = LevelLibrary[8].bars;
+      this.renderReachabilityCustom(ctx, demo.pole, demo.L1, demo.L2);
+      for (const b of bars) {
+        this.drawMarimbaBar(ctx, b, true, Math.sin(time * 2 + b.x) * 0.25 + 0.35, 0, time);
+      }
+      // Subtle translucent figure-8 bowtie
+      const pts = demo.path;
+      const lobes = MathUtil.extractSignedLobes(pts);
+      for (const lobe of lobes) {
+        if (lobe.points.length < 3) continue;
+        ctx.save();
+        ctx.beginPath();
+        lobe.points.forEach((p, idx) => {
+          const w = gridToWorld(p.x, p.y);
+          if (idx === 0) ctx.moveTo(w.x, w.y); else ctx.lineTo(w.x, w.y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = lobe.area >= 0 ? 'rgba(46, 158, 118, 0.24)' : this.textures.coralHatch;
+        ctx.fill();
+        ctx.strokeStyle = lobe.area >= 0 ? '#1e6e52' : '#9c3824';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.restore();
+      }
+      this.renderPlanimeter(ctx, demo.pole, demo.tracer, demo.L1, demo.L2, demo.wheelAngle, demo.area);
+    }
+
+    renderReachability(ctx, time) {
+      this.renderReachabilityCustom(ctx, this.state.polePos, this.state.L1, this.state.L2, time);
+    }
+
+    renderReachabilityCustom(ctx, pole, L1, L2) {
+      const pw = gridToWorld(pole.x, pole.y);
+      const rOut = (L1 + L2) * Config.CELL;
+      const rIn = Math.abs(L1 - L2) * Config.CELL;
+
+      ctx.save();
+      // Clip subtle compass arcs to the parchment mat
+      const matX = Config.ORIGIN_X - 36;
+      const matY = Config.ORIGIN_Y - 32;
+      const matW = Config.GRID_COLS * Config.CELL + 72;
+      const matH = Config.GRID_ROWS * Config.CELL + 64;
+      this.roundRectPath(ctx, matX, matY, matW, matH, 12);
+      ctx.clip();
+
+      // Shade outside outer reach gently
+      ctx.beginPath();
+      ctx.rect(matX - 10, matY - 10, matW + 20, matH + 20);
+      ctx.arc(pw.x, pw.y, rOut, 0, Math.PI * 2, true);
+      ctx.fillStyle = 'rgba(72, 46, 26, 0.14)';
+      ctx.fill();
+
+      // Dashed outer brass reach circle
+      ctx.setLineDash([8, 7]);
+      ctx.strokeStyle = 'rgba(162, 114, 42, 0.5)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(pw.x, pw.y, rOut, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner dead zone (when L1 !== L2)
+      if (rIn > 12) {
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(pw.x, pw.y, rIn, 0, Math.PI * 2);
+        ctx.fillStyle = this.textures.deadZoneHatch;
+        ctx.fill();
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = 'rgba(168, 56, 38, 0.52)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        // Subtle "DEAD ZONE" label
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(148, 48, 32, 0.6)';
+        ctx.font = '700 10px ui-monospace, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('DEAD ZONE', pw.x, pw.y + rIn * 0.62);
+      }
+
+      ctx.restore();
+    }
+
+    renderDampeners(ctx) {
+      const dampeners = this.state.getActiveDampeners();
+      if (!dampeners || !dampeners.length) return;
+      for (const d of dampeners) {
+        const tl = gridToWorld(d.x, d.y);
+        const w = d.w * Config.CELL;
+        const h = d.h * Config.CELL;
+        ctx.save();
+        ctx.shadowColor = 'rgba(20, 10, 8, 0.35)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 4;
+        const grad = ctx.createLinearGradient(tl.x, tl.y, tl.x, tl.y + h);
+        grad.addColorStop(0, '#4c3836');
+        grad.addColorStop(1, '#2c1f1e');
+        ctx.fillStyle = grad;
+        this.roundRectPath(ctx, tl.x, tl.y, w, h, 10);
+        ctx.fill();
+        ctx.restore();
+
+        // Stitched crimson felt border
+        ctx.save();
+        ctx.strokeStyle = '#c95842';
+        ctx.lineWidth = 2;
+        this.roundRectPath(ctx, tl.x + 2, tl.y + 2, w - 4, h - 4, 8);
+        ctx.stroke();
+
+        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = 'rgba(245, 210, 195, 0.35)';
+        ctx.lineWidth = 1.2;
+        this.roundRectPath(ctx, tl.x + 8, tl.y + 8, w - 16, h - 16, 5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Center mute X icon
+        const cx = tl.x + w * 0.5;
+        const cy = tl.y + h * 0.5;
+        ctx.strokeStyle = 'rgba(232, 132, 110, 0.58)';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - 10, cy - 10);
+        ctx.lineTo(cx + 10, cy + 10);
+        ctx.moveTo(cx + 10, cy - 10);
+        ctx.lineTo(cx - 10, cy + 10);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    renderAreaFill(ctx) {
+      const st = this.state;
+      const pts = st.vertices;
+      if (pts.length < 3) return;
+
+      const totalArea = MathUtil.polygonSignedArea(pts);
+      const primarySign = totalArea >= 0 ? 1 : -1;
+      const lobes = MathUtil.extractSignedLobes(pts);
+
+      for (const lobe of lobes) {
+        if (lobe.points.length < 3 || Math.abs(lobe.area) < 0.01) continue;
+        const isPrimary = (lobe.area >= 0 ? 1 : -1) === primarySign;
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < lobe.points.length; i++) {
+          const w = gridToWorld(lobe.points[i].x, lobe.points[i].y);
+          if (i === 0) ctx.moveTo(w.x, w.y); else ctx.lineTo(w.x, w.y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = isPrimary ? Config.PALETTE.emeraldFill : this.textures.coralHatch;
+        ctx.fill();
+
+        // Small lobe signed area badge when figure-8 has >= 2 lobes!
+        if (lobes.length > 1) {
+          let sx = 0, sy = 0;
+          for (const p of lobe.points) { sx += p.x; sy += p.y; }
+          const cw = gridToWorld(sx / lobe.points.length, sy / lobe.points.length);
+          const lbl = `${isPrimary ? '+' : '−'}${MathUtil.formatArea(Math.abs(lobe.area))}`;
+          const ly = cw.y - 52;
+          ctx.fillStyle = isPrimary ? 'rgba(22, 92, 68, 0.9)' : 'rgba(154, 48, 30, 0.9)';
+          this.roundRectPath(ctx, cw.x - 24, ly - 11, 48, 22, 11);
+          ctx.fill();
+          ctx.fillStyle = '#fff8ea';
+          ctx.font = '700 11.5px ui-monospace, Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(lbl, cw.x, ly + 0.5);
+        }
+        ctx.restore();
+      }
+    }
+
+    renderPegs(ctx, time) {
+      const st = this.state;
+      const start = st.vertices[0];
+      for (let r = 0; r <= Config.GRID_ROWS; r++) {
+        for (let c = 0; c <= Config.GRID_COLS; c++) {
+          const w = gridToWorld(c, r);
+          const reach = CollisionSystem.isPointInReach({ x: c, y: r }, st.polePos, st.L1, st.L2);
+          const isHover = st.hoverPeg && st.hoverPeg.x === c && st.hoverPeg.y === r;
+          const isStart = start && start.x === c && start.y === r && st.vertices.length >= 3 && !st.closed;
+          const inPath = st.vertices.some(v => v.x === c && v.y === r);
+
+          if (isStart) {
+            // Pulsing golden close target ring!
+            const pulse = 1 + Math.sin(time * 5.2) * 0.16;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(201, 148, 42, 0.85)';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(w.x, w.y, 13 * pulse, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.beginPath();
+          ctx.arc(w.x, w.y, isHover ? 6.5 : inPath ? 5.2 : 3.2, 0, Math.PI * 2);
+          if (!reach.ok) {
+            ctx.fillStyle = 'rgba(130, 88, 68, 0.28)';
+          } else if (isHover) {
+            ctx.fillStyle = st.hoverStatus.ok ? '#2c8a6a' : '#d9534f';
+          } else if (inPath) {
+            ctx.fillStyle = '#c99b49';
+          } else {
+            ctx.fillStyle = 'rgba(116, 82, 42, 0.55)';
+          }
+          ctx.fill();
+
+          if (isHover || inPath) {
+            ctx.strokeStyle = '#fff5dd';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    renderMarimbaBars(ctx, time) {
+      const bars = this.state.getActiveBarsList();
+      for (const b of bars) {
+        const lit = this.state.activeBars.has(b.id);
+        const vib = this.fx.getBarOffset(b.id);
+        const glow = this.fx.getBarGlow(b.id);
+        this.drawMarimbaBar(ctx, b, lit, glow, vib, time);
+      }
+    }
+
+    drawMarimbaBar(ctx, bar, lit, glowAmt, vibY, time) {
+      const c = gridToWorld(bar.x, bar.y);
+      const w = (bar.w || 1.2) * Config.CELL;
+      const h = (bar.h || 0.66) * Config.CELL;
+      const x = c.x - w * 0.5;
+      const y = c.y - h * 0.5 + vibY;
+
+      ctx.save();
+
+      // Subtle glowing resonator halo underneath when active or pulsing target
+      if (lit || glowAmt > 0.05) {
+        ctx.shadowColor = lit ? 'rgba(246, 208, 108, 0.85)' : 'rgba(246, 208, 108, 0.45)';
+        ctx.shadowBlur = 18 + glowAmt * 18;
+      } else if (bar.type === 'chamber' || bar.type === 'strike') {
+        const p = 0.5 + Math.sin(time * 2.8 + bar.x) * 0.5;
+        ctx.shadowColor = bar.type === 'strike'
+          ? `rgba(46, 178, 130, ${0.25 + p * 0.25})`
+          : `rgba(218, 165, 62, ${0.22 + p * 0.25})`;
+        ctx.shadowBlur = 10 + p * 8;
+      }
+
+      // Rosewood bar drop shadow
+      ctx.fillStyle = 'rgba(22, 12, 8, 0.35)';
+      this.roundRectPath(ctx, x, y + 4, w, h, 8);
+      ctx.fill();
+
+      // Carved rosewood gradient body
+      const baseColor = Config.NOTE_COLORS[bar.note] || '#8b3722';
+      const grad = ctx.createLinearGradient(x, y, x, y + h);
+      if (lit) {
+        grad.addColorStop(0, '#c86c3d');
+        grad.addColorStop(0.5, '#a24a28');
+        grad.addColorStop(1, '#712e17');
+      } else {
+        grad.addColorStop(0, baseColor);
+        grad.addColorStop(1, '#4f2014');
+      }
+      ctx.fillStyle = grad;
+      this.roundRectPath(ctx, x, y, w, h, 8);
+      ctx.fill();
+      ctx.restore();
+
+      // Subtle woodgrain highlight lines
+      ctx.save();
+      this.roundRectPath(ctx, x, y, w, h, 8);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(255, 224, 180, 0.12)';
+      ctx.lineWidth = 1.2;
+      for (let i = 1; i <= 3; i++) {
+        const ly = y + (h * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(x, ly);
+        ctx.quadraticCurveTo(x + w * 0.5, ly + (i % 2 ? 2.5 : -2.5), x + w, ly);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Outer border (golden when lit, emerald for strike target, brass for chamber)
+      ctx.save();
+      ctx.lineWidth = lit ? 2.8 : 2;
+      if (lit) {
+        ctx.strokeStyle = '#ffebad';
+      } else if (bar.type === 'strike') {
+        ctx.strokeStyle = '#49c496';
+      } else {
+        ctx.strokeStyle = '#d4a652';
+      }
+      this.roundRectPath(ctx, x, y, w, h, 8);
+      ctx.stroke();
+
+      // Authentic acoustic nodal mounting pins (0.224 & 0.776 of bar length!)
+      const isTall = h > w * 1.4;
+      const pinOffsets = isTall
+        ? [[c.x, y + h * 0.224], [c.x, y + h * 0.776]]
+        : [[x + w * 0.224, c.y + vibY], [x + w * 0.776, c.y + vibY]];
+      for (const [px, py] of pinOffsets) {
+        ctx.fillStyle = '#e5be6a';
+        ctx.beginPath();
+        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#5a3a14';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+
+      // Note engraving & tiny type glyph
+      ctx.fillStyle = lit ? '#fff8df' : 'rgba(255, 240, 210, 0.92)';
+      ctx.font = '700 13.5px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(bar.note, c.x, c.y + vibY);
+
+      // Type badge pill at bottom edge of bar
+      if (bar.type === 'strike') {
+        ctx.fillStyle = lit ? '#d8ffe9' : '#49c496';
+        ctx.beginPath();
+        ctx.moveTo(c.x, y - 7);
+        ctx.lineTo(c.x + 6, y - 1);
+        ctx.lineTo(c.x, y + 5);
+        ctx.lineTo(c.x - 6, y - 1);
+        ctx.closePath();
+        ctx.fill();
+      } else if (bar.type === 'chamber') {
+        ctx.fillStyle = lit ? '#fff0b3' : '#f2cf7e';
+        ctx.beginPath();
+        ctx.arc(c.x, y - 1, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#4e2f12';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    renderLoopPath(ctx) {
+      const st = this.state;
+      const pts = st.vertices;
+      if (pts.length === 0) return;
+
+      // 1. Committed edges
+      if (pts.length >= 2) {
+        const count = st.closed ? pts.length : pts.length - 1;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = st.closed ? '#1f6e52' : '#7b4f1d';
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          const a = gridToWorld(pts[i].x, pts[i].y);
+          const b = gridToWorld(pts[(i + 1) % pts.length].x, pts[(i + 1) % pts.length].y);
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        }
+        ctx.stroke();
+
+        // Inner golden highlight thread
+        ctx.strokeStyle = st.closed ? '#9ef0c8' : '#f4cf7a';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Directional arrowheads along each segment (shows Green's theorem winding!)
+        for (let i = 0; i < count; i++) {
+          const a = gridToWorld(pts[i].x, pts[i].y);
+          const b = gridToWorld(pts[(i + 1) % pts.length].x, pts[(i + 1) % pts.length].y);
+          const mx = (a.x + b.x) * 0.5;
+          const my = (a.y + b.y) * 0.5;
+          const ang = Math.atan2(b.y - a.y, b.x - a.x);
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.rotate(ang);
+          ctx.fillStyle = st.closed ? '#e2fff1' : '#fff0c2';
+          ctx.beginPath();
+          ctx.moveTo(5, 0);
+          ctx.lineTo(-4, -4);
+          ctx.lineTo(-4, 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // 2. Ghost preview segment from last vertex to hovered peg
+      if (!st.closed && st.hoverPeg) {
+        const last = pts[pts.length - 1];
+        if (last.x !== st.hoverPeg.x || last.y !== st.hoverPeg.y) {
+          const a = gridToWorld(last.x, last.y);
+          const b = gridToWorld(st.hoverPeg.x, st.hoverPeg.y);
+          ctx.save();
+          ctx.setLineDash([7, 6]);
+          ctx.strokeStyle = st.hoverStatus.ok ? 'rgba(40, 138, 102, 0.85)' : 'rgba(217, 74, 58, 0.9)';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 3. Delicate dotted phantom closing edge when >= 2 vertices
+      if (!st.closed && pts.length >= 2) {
+        const end = pts[pts.length - 1];
+        const start = pts[0];
+        const a = gridToWorld(end.x, end.y);
+        const b = gridToWorld(start.x, start.y);
+        ctx.save();
+        ctx.setLineDash([4, 6]);
+        ctx.strokeStyle = 'rgba(110, 82, 46, 0.4)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 4. Numbered start pin highlight
+      const s0 = gridToWorld(pts[0].x, pts[0].y);
+      ctx.save();
+      ctx.fillStyle = '#f6d88a';
+      ctx.strokeStyle = '#5a3a14';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(s0.x, s0.y, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    renderPoleSockets(ctx, time) {
+      const poles = this.state.getActivePoles();
+      if (!poles) return;
+      for (let i = 0; i < poles.length; i++) {
+        const p = poles[i];
+        const w = gridToWorld(p.x, p.y);
+        const isActive = i === this.state.poleIndex;
+        const isHover = i === this.state.hoverPole;
+
+        ctx.save();
+        if (!isActive && poles.length > 1) {
+          const pulse = 0.5 + Math.sin(time * 3.8 + i) * 0.5;
+          ctx.strokeStyle = `rgba(242, 207, 126, ${0.35 + pulse * 0.45})`;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(w.x, w.y, 20 + pulse * 5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Drilled brass socket plate
+        ctx.fillStyle = isActive ? '#b88635' : '#4a3220';
+        ctx.strokeStyle = isHover || isActive ? '#ffe49e' : '#c99b49';
+        ctx.lineWidth = isHover ? 3 : 2;
+        ctx.beginPath();
+        ctx.arc(w.x, w.y, 17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner socket recess
+        ctx.fillStyle = '#1b110b';
+        ctx.beginPath();
+        ctx.arc(w.x, w.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Socket letter label beside it
+        ctx.fillStyle = '#fff0c8';
+        ctx.font = '700 11px ui-monospace, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const labelY = p.y > Config.GRID_ROWS ? w.y + 27 : w.y - 27;
+        ctx.fillText(`POLE ${p.id}`, w.x, labelY);
+        ctx.restore();
+      }
+    }
+
+    /** Signature Polar Planimeter: Pole, Pole Arm, Jewel Hinge, Walnut Tracer Arm, Spinning Wheel & Magnifier Mallet */
+    renderPlanimeter(ctx, poleGrid, tracerGrid, L1, L2, wheelAngle, areaValue) {
+      const poleW = gridToWorld(poleGrid.x, poleGrid.y);
+      const targetW = gridToWorld(tracerGrid.x, tracerGrid.y);
+      const L1px = L1 * Config.CELL;
+      const L2px = L2 * Config.CELL;
+
+      // Choose graceful elbow bend so hinge prefers upper-left drafting posture
+      const elbowSign = poleGrid.x > 6 ? 1 : -1;
+      const ik = MathUtil.solveTwoBoneIK(poleW, targetW, L1px, L2px, elbowSign);
+      const elbow = ik.elbow;
+      const tip = ik.target;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(12, 6, 3, 0.36)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 6;
+
+      // 1. Pole Arm (Brushed Brass Beam)
+      this.drawArm(ctx, poleW, elbow, 11, '#c99b49', '#f6d88a', '#6d4c19', true);
+
+      // 2. Tracer Arm (Inlaid Walnut + Brass Rail)
+      this.drawArm(ctx, elbow, tip, 12, '#69341d', '#b86c42', '#3a1a0e', false);
+
+      ctx.restore();
+
+      // 3. Measuring Wheel mounted on Tracer Arm (visibly rolls with Green's Theorem area!)
+      const wheelPos = {
+        x: MathUtil.lerp(elbow.x, tip.x, 0.36),
+        y: MathUtil.lerp(elbow.y, tip.y, 0.36)
+      };
+      const armAng = Math.atan2(tip.y - elbow.y, tip.x - elbow.x);
+      this.drawMeasuringWheel(ctx, wheelPos, armAng, wheelAngle, areaValue);
+
+      // 4. Weighted Brass Pole Knob
+      ctx.save();
+      const poleGrad = ctx.createRadialGradient(poleW.x - 4, poleW.y - 4, 2, poleW.x, poleW.y, 16);
+      poleGrad.addColorStop(0, '#fff0c2');
+      poleGrad.addColorStop(0.55, '#c99b49');
+      poleGrad.addColorStop(1, '#613f13');
+      ctx.fillStyle = poleGrad;
+      ctx.beginPath();
+      ctx.arc(poleW.x, poleW.y, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#3b240b';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#5a3a14';
+      ctx.beginPath();
+      ctx.arc(poleW.x, poleW.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 5. Jewel Bearing Hinge Joint
+      ctx.save();
+      ctx.fillStyle = '#d9ae5a';
+      ctx.beginPath();
+      ctx.arc(elbow.x, elbow.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#543816';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      // Ruby bearing center
+      const ruby = ctx.createRadialGradient(elbow.x - 1.5, elbow.y - 1.5, 1, elbow.x, elbow.y, 5);
+      ruby.addColorStop(0, '#ff8f7a');
+      ruby.addColorStop(1, '#7c1a16');
+      ctx.fillStyle = ruby;
+      ctx.beginPath();
+      ctx.arc(elbow.x, elbow.y, 4.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 6. Tracer Magnifying Lens / Felt Mallet Tip
+      ctx.save();
+      ctx.fillStyle = 'rgba(245, 250, 240, 0.28)';
+      ctx.strokeStyle = '#c99b49';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 12.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Precision crosshair reticle inside lens
+      ctx.strokeStyle = 'rgba(42, 30, 18, 0.65)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(tip.x - 7, tip.y);
+      ctx.lineTo(tip.x + 7, tip.y);
+      ctx.moveTo(tip.x, tip.y - 7);
+      ctx.lineTo(tip.x, tip.y + 7);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawArm(ctx, a, b, thickness, midCol, hiCol, edgeCol, withTicks) {
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      ctx.save();
+      ctx.translate(a.x, a.y);
+      ctx.rotate(ang);
+      const grad = ctx.createLinearGradient(0, -thickness * 0.5, 0, thickness * 0.5);
+      grad.addColorStop(0, hiCol);
+      grad.addColorStop(0.5, midCol);
+      grad.addColorStop(1, edgeCol);
+      ctx.fillStyle = grad;
+      this.roundRectPath(ctx, -6, -thickness * 0.5, len + 12, thickness, thickness * 0.5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(42, 24, 10, 0.6)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      if (withTicks) {
+        ctx.strokeStyle = 'rgba(44, 28, 12, 0.35)';
+        ctx.lineWidth = 1;
+        for (let t = 24; t < len - 18; t += 18) {
+          ctx.beginPath();
+          ctx.moveTo(t, -thickness * 0.35);
+          ctx.lineTo(t, thickness * 0.08);
+          ctx.stroke();
+        }
+      } else {
+        // Center brass inlay strip on walnut tracer arm
+        ctx.strokeStyle = 'rgba(246, 216, 138, 0.65)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(14, 0);
+        ctx.lineTo(len - 16, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    drawMeasuringWheel(ctx, pos, armAng, wheelAngle, areaValue) {
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(armAng);
+
+      // Bracket housing
+      ctx.fillStyle = '#3d2817';
+      ctx.strokeStyle = '#d4a652';
+      ctx.lineWidth = 1.5;
+      this.roundRectPath(ctx, -18, -18, 36, 36, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      // Rotating spoked brass vernier wheel
+      ctx.save();
+      ctx.rotate(wheelAngle);
+      ctx.fillStyle = '#e7c16d';
+      ctx.strokeStyle = '#5a3a14';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Spokes
+      ctx.strokeStyle = '#4e2f12';
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
+        ctx.stroke();
+      }
+      // Red pointer dot showing exact roll angle
+      ctx.fillStyle = '#c84231';
+      ctx.beginPath();
+      ctx.arc(8, 0, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.restore();
+
+      // Compact upright dial readout pill floating slightly above the wheel
+      if (Math.abs(areaValue) >= 0.05) {
+        ctx.save();
+        const txt = `${areaValue >= 0 ? '+' : '−'}${MathUtil.formatArea(Math.abs(areaValue))}`;
+        const pillY = pos.y - 28;
+        ctx.fillStyle = areaValue >= 0 ? 'rgba(24, 92, 68, 0.92)' : 'rgba(154, 48, 30, 0.92)';
+        ctx.strokeStyle = '#f6d88a';
+        ctx.lineWidth = 1.2;
+        this.roundRectPath(ctx, pos.x - 24, pillY - 10, 48, 20, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff8ea';
+        ctx.font = '700 10.5px ui-monospace, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, pos.x, pillY + 0.5);
+        ctx.restore();
+      }
+    }
+
+    renderFX(ctx) {
+      // Harmonic ripple rings
+      for (const r of this.fx.ripples) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, r.alpha);
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Golden sparkles
+      for (const p of this.fx.particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      // Floating note / area pop labels
+      for (const l of this.fx.labels) {
+        ctx.save();
+        const a = Math.min(1, (l.life / l.maxLife) * 1.4);
+        ctx.globalAlpha = Math.max(0, a);
+        ctx.font = `700 ${Math.round(14 * l.scale)}px Georgia, serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(20, 12, 6, 0.85)';
+        ctx.fillText(l.text, l.x + 1, l.y + 1.5);
+        ctx.fillStyle = l.color;
+        ctx.fillText(l.text, l.x, l.y);
+        ctx.restore();
+      }
+    }
+
+    renderHoverBadge(ctx) {
+      const st = this.state;
+      if ((st.mode !== 'PLAYING' && st.mode !== 'FREEPLAY') || !st.hoverPeg) return;
+
+      const w = gridToWorld(st.hoverPeg.x, st.hoverPeg.y);
+      let text = '';
+      let bg = 'rgba(32, 22, 14, 0.88)';
+      let fg = '#f6d88a';
+
+      if (!st.hoverStatus.ok) {
+        text = st.hoverStatus.reason;
+        bg = 'rgba(130, 34, 24, 0.94)';
+        fg = '#ffe3dc';
+      } else {
+        const proj = st.getProjectedMetrics();
+        if (proj) {
+          if (st.mode === 'PLAYING') {
+            const exact = Math.abs(proj.absArea - st.level.targetArea) < 0.02;
+            const prefix = proj.isClosing ? 'Close: ' : '';
+            text = `${prefix}${MathUtil.formatArea(proj.absArea)} / ${st.level.targetArea} u²`;
+            if (exact) {
+              bg = 'rgba(24, 96, 70, 0.94)';
+              fg = '#c4ffdf';
+            }
+          } else {
+            text = `${proj.signedArea >= 0 ? '+' : '−'}${MathUtil.formatArea(proj.absArea)} u²`;
+          }
+        } else {
+          return;
+        }
+      }
+
+      ctx.save();
+      ctx.font = '700 11.5px ui-monospace, Consolas, monospace';
+      const tw = ctx.measureText(text).width + 18;
+      const bx = MathUtil.clamp(w.x - tw * 0.5, 16, Config.WORLD_W - tw - 16);
+      const by = w.y - 34 < 16 ? w.y + 18 : w.y - 34;
+      ctx.fillStyle = bg;
+      ctx.strokeStyle = 'rgba(242, 207, 126, 0.55)';
+      ctx.lineWidth = 1.2;
+      this.roundRectPath(ctx, bx, by, tw, 24, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, bx + tw * 0.5, by + 12.5);
+      ctx.restore();
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     10. GAME ENGINE — Main Loop, Resize Observer & Ambient Menu Demo
+     ------------------------------------------------------------------- */
+  class GameEngine {
+    constructor() {
+      this.ui = this.collectUI();
+      this.audio = new AudioEngine();
+      this.fx = new FXSystem();
+      this.state = new GameStateManager(this.audio, this.fx, this.ui);
+      this.renderer = new RenderingSystem(this.ui.canvas, this.state, this.fx);
+      this.input = new InputController(this.ui.canvas, this.state, this.renderer);
+
+      this.lastTime = performance.now();
+      this.elapsed = 0;
+
+      // Ambient menu demo bowtie path
+      this.demoPath = [
+        { x: 1, y: 1 }, { x: 5, y: 1 }, { x: 7, y: 5 }, { x: 9, y: 5 },
+        { x: 9, y: 1 }, { x: 7, y: 1 }, { x: 5, y: 5 }, { x: 1, y: 5 }
+      ];
+
+      this.bindUIButtons();
+      this.renderer.resize();
+      window.addEventListener('resize', () => this.renderer.resize());
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => this.renderer.resize());
+        ro.observe(this.ui.canvas.parentElement);
+      }
+
+      requestAnimationFrame(ts => this.loop(ts));
+    }
+
+    collectUI() {
+      const id = s => document.getElementById(s);
+      return {
+        canvas: id('game-canvas'),
+        hudTop: id('hud-top'),
+        hudBottom: id('hud-bottom'),
+        hudLevelNum: id('hud-level-num'),
+        hudLevelName: id('hud-level-name'),
+        hudAreaVal: id('hud-area-val'),
+        hudAreaTarget: id('hud-area-target'),
+        hudLenVal: id('hud-len-val'),
+        hudLenPar: id('hud-len-par'),
+        hudChimes: id('hud-chimes'),
+        gaugeArea: id('gauge-area'),
+        gaugeLen: id('gauge-len'),
+        hintBanner: id('hint-banner'),
+        hintText: id('hint-text'),
+        footerStatus: id('footer-status'),
+        freeplayBar: id('freeplay-bar'),
+        sliderL1: id('slider-l1'),
+        sliderL2: id('slider-l2'),
+        valL1: id('val-l1'),
+        valL2: id('val-l2'),
+        btnFpBars: id('btn-fp-bars'),
+        btnFpPole: id('btn-fp-pole'),
+        btnFpClear: id('btn-fp-clear'),
+        overlayMenu: id('overlay-menu'),
+        overlayLevels: id('overlay-levels'),
+        overlayPause: id('overlay-pause'),
+        overlayComplete: id('overlay-complete'),
+        levelsGrid: id('levels-grid'),
+        totalStarsBadge: id('total-stars-badge'),
+        completeEyebrow: id('complete-eyebrow'),
+        completeTitle: id('complete-title'),
+        completeStars: id('complete-stars'),
+        statArea: id('stat-area'),
+        statLen: id('stat-len'),
+        statChord: id('stat-chord'),
+        btnPlay: id('btn-play'),
+        btnOpenLevels: id('btn-open-levels'),
+        btnFreeplay: id('btn-freeplay'),
+        btnLevelsBack: id('btn-levels-back'),
+        btnHome: id('btn-home'),
+        btnLevelsHud: id('btn-levels-hud'),
+        btnHint: id('btn-hint'),
+        btnCloseHint: id('btn-close-hint'),
+        btnUndo: id('btn-undo'),
+        btnClear: id('btn-clear'),
+        btnPole: id('btn-pole'),
+        btnMute: id('btn-mute'),
+        iconSoundOn: id('icon-sound-on'),
+        iconSoundOff: id('icon-sound-off'),
+        btnPause: id('btn-pause'),
+        btnResume: id('btn-resume'),
+        btnPauseRestart: id('btn-pause-restart'),
+        btnPauseLevels: id('btn-pause-levels'),
+        btnPauseMenu: id('btn-pause-menu'),
+        btnNextLevel: id('btn-next-level'),
+        btnCompleteRetry: id('btn-complete-retry'),
+        btnCompleteLevels: id('btn-complete-levels')
+      };
+    }
+
+    bindUIButtons() {
+      const u = this.ui;
+      const s = this.state;
+      const click = (el, fn) => el && el.addEventListener('click', () => {
+        this.audio.unlock();
+        fn();
+      });
+
+      // Menu
+      click(u.btnPlay, () => s.startLevel(0));
+      click(u.btnOpenLevels, () => s.setMode('LEVEL_SELECT'));
+      click(u.btnFreeplay, () => s.startFreeplay());
+      click(u.btnLevelsBack, () => s.setMode(s.prevMode === 'PAUSED' ? 'PAUSED' : 'MENU'));
+
+      // HUD
+      click(u.btnHome, () => s.setMode('MENU'));
+      click(u.btnLevelsHud, () => s.setMode('LEVEL_SELECT'));
+      click(u.btnHint, () => s.toggleHint());
+      click(u.btnCloseHint, () => {
+        u.hintBanner.classList.add('hidden');
+        u.btnHint.classList.remove('active');
+      });
+      click(u.btnUndo, () => s.undoVertex());
+      click(u.btnClear, () => s.clearLoop());
+      click(u.btnPole, () => s.switchPole());
+      click(u.btnMute, () => s.toggleMute());
+      click(u.btnPause, () => s.togglePause());
+
+      // Pause
+      click(u.btnResume, () => s.togglePause());
+      click(u.btnPauseRestart, () => {
+        if (s.resumeTarget === 'FREEPLAY') s.startFreeplay();
+        else s.startLevel(s.levelIndex);
+      });
+      click(u.btnPauseLevels, () => s.setMode('LEVEL_SELECT'));
+      click(u.btnPauseMenu, () => s.setMode('MENU'));
+
+      // Level Complete
+      click(u.btnNextLevel, () => {
+        if (s.levelIndex < LevelLibrary.length - 1) s.startLevel(s.levelIndex + 1);
+        else s.startLevel(0);
+      });
+      click(u.btnCompleteRetry, () => s.startLevel(s.levelIndex));
+      click(u.btnCompleteLevels, () => s.setMode('LEVEL_SELECT'));
+
+      // Freeplay Controls
+      u.sliderL1.addEventListener('input', () => {
+        s.L1 = parseFloat(u.sliderL1.value);
+        u.valL1.textContent = s.L1.toFixed(1);
+      });
+      u.sliderL2.addEventListener('input', () => {
+        s.L2 = parseFloat(u.sliderL2.value);
+        u.valL2.textContent = s.L2.toFixed(1);
+      });
+      click(u.btnFpBars, () => {
+        FREEPLAY_BARS.forEach((b, i) => {
+          this.audio.playNote(b.note, 0.42, i * 0.11);
+          setTimeout(() => {
+            this.fx.triggerBarVibration(b.id, 1.35);
+            this.fx.spawnRipple(b.x, b.y, '#f6d88a', 1.15);
+          }, i * 110);
+        });
+      });
+      click(u.btnFpPole, () => {
+        s.movingPoleMode = !s.movingPoleMode;
+        u.btnFpPole.classList.toggle('active', s.movingPoleMode);
+        u.footerStatus.textContent = s.movingPoleMode
+          ? 'Click anywhere around the board to drop the brass pole.'
+          : 'Pole placement cancelled.';
+      });
+      click(u.btnFpClear, () => s.clearLoop());
+    }
+
+    computeAmbientDemo() {
+      const p = this.demoPath;
+      const t = (this.elapsed * 0.14) % 1;
+      const segF = t * p.length;
+      const idx = Math.floor(segF) % p.length;
+      const next = (idx + 1) % p.length;
+      const frac = segF - Math.floor(segF);
+      const tracer = {
+        x: MathUtil.lerp(p[idx].x, p[next].x, frac),
+        y: MathUtil.lerp(p[idx].y, p[next].y, frac)
+      };
+      return {
+        pole: { x: 6.0, y: 8.95 },
+        L1: 6.6,
+        L2: 6.6,
+        path: p,
+        tracer,
+        area: 8,
+        wheelAngle: this.elapsed * 0.8
+      };
+    }
+
+    loop(now) {
+      const rawDt = (now - this.lastTime) / 1000;
+      this.lastTime = now;
+      const dt = Math.min(Config.MAX_DT, Math.max(0.001, rawDt));
+      this.elapsed += dt;
+
+      if (this.state.mode !== 'PAUSED') {
+        this.state.update(dt);
+        this.fx.update(dt);
+      }
+
+      const ambient = (this.state.mode === 'MENU' || this.state.mode === 'LEVEL_SELECT')
+        ? this.computeAmbientDemo()
+        : null;
+      this.renderer.render(this.elapsed, ambient);
+
+      requestAnimationFrame(ts => this.loop(ts));
+    }
+  }
+
+  /* -------------------------------------------------------------------
+     BOOT
+     ------------------------------------------------------------------- */
+  window.addEventListener('DOMContentLoaded', () => {
+    // Expose nothing to global scope except clean debug hook if desired
+    new GameEngine();
+  });
+})();
