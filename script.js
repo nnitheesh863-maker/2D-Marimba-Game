@@ -851,16 +851,48 @@
     constructor() {
       this.ctx = null;
       this.master = null;
+      this.sfxGain = null;
+      this.musicGain = null;
       this.compressor = null;
       this.resonatorSend = null;
       this.resonatorFeedback = null;
       this.resonatorWet = null;
       this.muted = false;
       this.volume = 0.72;
+      this.musicVolume = 0.42;
+      this.sfxVolume = 0.78;
       this.noteDuration = 1.2;  // seconds (adjustable 0.4s - 2.4s)
       this.resonance = 0.48;    // 0.0 - 1.0 (overtone bloom + tube feedback)
       this.activeScale = 'pentatonic';
       this.lastTickTime = 0;
+      this.lastTraceHoverTime = 0;
+      this.musicTimer = null;
+      this.musicStep = 0;
+      this.musicNextTime = 0;
+      this.musicDucked = false;
+      this.lifecycleBound = false;
+    }
+
+    bindLifecycle() {
+      if (this.lifecycleBound) return;
+      this.lifecycleBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (!this.ctx) return;
+        if (document.hidden) {
+          if (this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+        } else {
+          if (!this.muted && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+          if (this.ctx) this.musicNextTime = this.ctx.currentTime + 0.08;
+        }
+      });
+      window.addEventListener('pagehide', () => {
+        this.stopMusic();
+        if (this.ctx && this.ctx.state === 'running') {
+          this.ctx.suspend().catch(() => {});
+        }
+      });
     }
 
     unlock() {
@@ -879,6 +911,12 @@
 
         this.master = this.ctx.createGain();
         this.master.gain.value = this.muted ? 0 : this.volume;
+
+        this.sfxGain = this.ctx.createGain();
+        this.sfxGain.gain.value = this.sfxVolume;
+
+        this.musicGain = this.ctx.createGain();
+        this.musicGain.gain.value = this.musicDucked ? this.musicVolume * 0.45 : this.musicVolume;
 
         // Algorithmic warm brass-tube / studio room resonance bus (zero IR files!)
         this.resonatorSend = this.ctx.createGain();
@@ -900,8 +938,12 @@
         damp.connect(this.resonatorWet);
         this.resonatorWet.connect(this.compressor);
 
-        this.compressor.connect(this.master);
+        this.compressor.connect(this.sfxGain);
+        this.sfxGain.connect(this.master);
+        this.musicGain.connect(this.master);
         this.master.connect(this.ctx.destination);
+        this.bindLifecycle();
+        this.startMusic();
       }
       if (this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
@@ -912,6 +954,90 @@
       this.volume = MathUtil.clamp(v, 0, 1);
       if (this.master && this.ctx) {
         this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
+      }
+    }
+
+    setMusicVolume(v) {
+      this.musicVolume = MathUtil.clamp(v, 0, 1);
+      if (this.musicGain && this.ctx) {
+        const eff = this.musicDucked ? this.musicVolume * 0.45 : this.musicVolume;
+        this.musicGain.gain.setTargetAtTime(eff, this.ctx.currentTime, 0.04);
+      }
+    }
+
+    setSfxVolume(v) {
+      this.sfxVolume = MathUtil.clamp(v, 0, 1);
+      if (this.sfxGain && this.ctx) {
+        this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.02);
+      }
+    }
+
+    setMusicDucked(ducked) {
+      this.musicDucked = !!ducked;
+      this.setMusicVolume(this.musicVolume);
+    }
+
+    /** Original procedural ambient laboratory music using Web Audio oscillators */
+    startMusic() {
+      if (this.musicTimer || !this.ctx || !this.musicGain) return;
+      this.musicNextTime = this.ctx.currentTime + 0.12;
+      const stepDur = 0.56;
+      const arpNotes = ['C4', 'E4', 'G4', 'A4', 'C5', 'G4', 'E4', 'D4',
+                        'F4', 'A4', 'C5', 'G4', 'E4', 'D4', 'C4', 'G4'];
+      const bassRoots = [130.81, 174.61, 164.81, 196.00]; // C3, F3, E3, G3
+      this.musicTimer = setInterval(() => {
+        if (!this.ctx || this.ctx.state !== 'running' || this.muted || this.musicVolume <= 0.01 || document.hidden) {
+          if (this.ctx) this.musicNextTime = this.ctx.currentTime + 0.1;
+          return;
+        }
+        const horizon = this.ctx.currentTime + 0.65;
+        while (this.musicNextTime < horizon) {
+          const t = this.musicNextTime;
+          const step = this.musicStep++;
+          // Gentle warm pad pulse every 8 steps
+          if (step % 8 === 0) {
+            const root = bassRoots[Math.floor(step / 8) % bassRoots.length];
+            const padOsc = this.ctx.createOscillator();
+            const padFilt = this.ctx.createBiquadFilter();
+            const padGain = this.ctx.createGain();
+            padOsc.type = 'triangle';
+            padOsc.frequency.setValueAtTime(root, t);
+            padFilt.type = 'lowpass';
+            padFilt.frequency.setValueAtTime(420, t);
+            padGain.gain.setValueAtTime(0.0001, t);
+            padGain.gain.linearRampToValueAtTime(0.11, t + 0.45);
+            padGain.gain.exponentialRampToValueAtTime(0.0001, t + stepDur * 7.6);
+            padOsc.connect(padFilt);
+            padFilt.connect(padGain);
+            padGain.connect(this.musicGain);
+            padOsc.start(t);
+            padOsc.stop(t + stepDur * 7.8);
+          }
+          // Soft sparse marimba-like harmonic pluck on selected beats
+          if (step % 2 === 0 || step % 7 === 0) {
+            const note = arpNotes[step % arpNotes.length];
+            const f = Config.NOTES[note] || 392;
+            const o = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(f, t);
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.linearRampToValueAtTime(0.075, t + 0.012);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
+            o.connect(g);
+            g.connect(this.musicGain);
+            o.start(t);
+            o.stop(t + 1.0);
+          }
+          this.musicNextTime += stepDur;
+        }
+      }, 240);
+    }
+
+    stopMusic() {
+      if (this.musicTimer) {
+        clearInterval(this.musicTimer);
+        this.musicTimer = null;
       }
     }
 
@@ -972,11 +1098,13 @@
         voiceGain.connect(this.resonatorSend);
       }
 
-      // 1. Warm fundamental resonator sine body
+      // 1. Warm fundamental resonator sine body with subtle organic marimba micro-variation
+      const detuneCents = (Math.random() - 0.5) * 6;
       const osc1 = this.ctx.createOscillator();
       const gain1 = this.ctx.createGain();
       osc1.type = 'sine';
       osc1.frequency.setValueAtTime(freq, t);
+      osc1.detune.setValueAtTime(detuneCents, t);
       gain1.gain.setValueAtTime(0.0001, t);
       gain1.gain.linearRampToValueAtTime(volume * (0.64 + res * 0.14), t + attack);
       gain1.gain.exponentialRampToValueAtTime(0.0001, t + effectiveDur);
@@ -1035,6 +1163,48 @@
       noise.start(t);
 
       return { startTime: t, duration: effectiveDur };
+    }
+
+    /** Crisp UI button click / glass tap feedback */
+    playButton(kind = 'tap') {
+      if (this.muted) return;
+      this.unlock();
+      if (!this.ctx || !this.compressor) return;
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      const baseF = kind === 'primary' ? 587.33 : (kind === 'back' ? 392.0 : 523.25);
+      osc.frequency.setValueAtTime(baseF, t);
+      osc.frequency.exponentialRampToValueAtTime(baseF * 1.18, t + 0.032);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.055, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      osc.connect(g);
+      g.connect(this.compressor);
+      osc.start(t);
+      osc.stop(t + 0.055);
+    }
+
+    /** Subtle throttled wood tick while tracing across valid grid pegs */
+    playTraceHover(ok = true) {
+      if (this.muted) return;
+      this.unlock();
+      if (!this.ctx || !this.compressor) return;
+      const now = this.ctx.currentTime;
+      if (now - this.lastTraceHoverTime < 0.085) return;
+      this.lastTraceHoverTime = now;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(ok ? 680 : 240, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.028, now + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
+      osc.connect(g);
+      g.connect(this.compressor);
+      osc.start(now);
+      osc.stop(now + 0.035);
     }
 
     /** Crisp wooden peg placement knock */
@@ -2240,6 +2410,8 @@
       this.onSettingsChanged = null;
       this.onResetView = null;
       this.audio.setVolume(this.save.volume);
+      this.audio.setMusicVolume(this.save.musicVolume);
+      this.audio.setSfxVolume(this.save.sfxVolume);
       this.audio.setDuration(this.save.noteDuration);
       this.audio.setResonance(this.save.resonance);
       this.audio.setScale(this.save.scale);
@@ -2270,6 +2442,8 @@
         unlockedAll: false,
         muted: false,
         volume: 0.72,
+        musicVolume: 0.42,
+        sfxVolume: 0.78,
         noteDuration: 1.2,
         resonance: 0.48,
         scale: 'pentatonic',
@@ -2317,6 +2491,8 @@
             unlockedAll: !!parsed.unlockedAll,
             muted: !!parsed.muted,
             volume: typeof parsed.volume === 'number' ? MathUtil.clamp(parsed.volume, 0, 1) : 0.72,
+            musicVolume: typeof parsed.musicVolume === 'number' ? MathUtil.clamp(parsed.musicVolume, 0, 1) : 0.42,
+            sfxVolume: typeof parsed.sfxVolume === 'number' ? MathUtil.clamp(parsed.sfxVolume, 0, 1) : 0.78,
             noteDuration: typeof parsed.noteDuration === 'number' ? MathUtil.clamp(parsed.noteDuration, 0.4, 2.4) : 1.2,
             resonance: typeof parsed.resonance === 'number' ? MathUtil.clamp(parsed.resonance, 0, 1) : 0.48,
             scale: Config.SCALES[parsed.scale] ? parsed.scale : 'pentatonic',
@@ -2496,6 +2672,16 @@
         const pct = Math.round(this.save.volume * 100);
         u.sliderVolume.value = String(pct);
         if (u.labelVolume) u.labelVolume.textContent = `${pct}%`;
+      }
+      if (u.sliderMusic) {
+        const mp = Math.round(this.save.musicVolume * 100);
+        u.sliderMusic.value = String(mp);
+        if (u.labelMusic) u.labelMusic.textContent = `${mp}%`;
+      }
+      if (u.sliderSfx) {
+        const sp = Math.round(this.save.sfxVolume * 100);
+        u.sliderSfx.value = String(sp);
+        if (u.labelSfx) u.labelSfx.textContent = `${sp}%`;
       }
       if (u.sliderDuration) {
         u.sliderDuration.value = String(this.save.noteDuration);
@@ -2969,6 +3155,9 @@
       if (s.btnHudHelp) s.btnHudHelp.classList.toggle('active', newMode === 'INSTRUCTIONS');
       if (s.btnHudSettings) s.btnHudSettings.classList.toggle('active', newMode === 'SETTINGS');
 
+      if (this.audio && this.audio.setMusicDucked) {
+        this.audio.setMusicDucked(newMode === 'PAUSED' || newMode === 'GAME_OVER' || newMode === 'FAILED');
+      }
       if (inMenuChrome) {
         s.hintBanner.classList.add('hidden');
       }
@@ -4602,7 +4791,15 @@
       st.hoverMidpoint = (st.hoverPole < 0 && st.hoverVertex < 0 && st.vertices.length >= 2)
         ? CollisionSystem.findHitMidpoint(gx, gy, st.vertices, st.closed, touch ? 0.46 : 0.34)
         : null;
+      const prevHoverKey = st.hoverPeg ? `${st.hoverPeg.x},${st.hoverPeg.y}` : null;
       st.hoverPeg = st.hoverPole >= 0 ? null : CollisionSystem.findNearestPeg(gx, gy, touch ? 0.56 : 0.48);
+      const nextHoverKey = st.hoverPeg ? `${st.hoverPeg.x},${st.hoverPeg.y}` : null;
+      if (nextHoverKey && nextHoverKey !== prevHoverKey && st.vertices.length > 0 && !st.closed && (st.mode === 'PLAYING' || st.mode === 'FREEPLAY')) {
+        const segOk = CollisionSystem.validateSegment(
+          st.vertices[st.vertices.length - 1], st.hoverPeg, st.polePos, st.L1, st.L2, st.getActiveDampeners()
+        ).ok;
+        st.audio.playTraceHover(segOk);
+      }
 
       if (this.draggingVertexIdx >= 0 && st.hoverPeg) {
         st.hoverStatus = st.validateVertexMove(this.draggingVertexIdx, st.hoverPeg);
@@ -7409,6 +7606,10 @@
         toggleAudio: id('toggle-audio'),
         sliderVolume: id('slider-volume'),
         labelVolume: id('label-volume'),
+        sliderMusic: id('slider-music'),
+        labelMusic: id('label-music'),
+        sliderSfx: id('slider-sfx'),
+        labelSfx: id('label-sfx'),
         sliderDuration: id('slider-duration'),
         labelDuration: id('label-duration'),
         sliderResonance: id('slider-resonance'),
@@ -7469,6 +7670,9 @@
       const s = this.state;
       const click = (el, fn) => el && el.addEventListener('click', () => {
         this.audio.unlock();
+        if (el !== u.btnMute) {
+          this.audio.playButton(el.classList.contains('lab-btn-primary') ? 'primary' : 'tap');
+        }
         fn();
       });
 
@@ -7679,6 +7883,24 @@
         u.labelVolume.textContent = `${Math.round(v * 100)}%`;
         s.syncSettingsUI();
       });
+      if (u.sliderMusic) {
+        u.sliderMusic.addEventListener('input', () => {
+          const mv = MathUtil.clamp(parseInt(u.sliderMusic.value, 10) / 100, 0, 1);
+          s.save.musicVolume = mv;
+          this.audio.setMusicVolume(mv);
+          s.persistSave();
+          if (u.labelMusic) u.labelMusic.textContent = `${Math.round(mv * 100)}%`;
+        });
+      }
+      if (u.sliderSfx) {
+        u.sliderSfx.addEventListener('input', () => {
+          const sv = MathUtil.clamp(parseInt(u.sliderSfx.value, 10) / 100, 0, 1);
+          s.save.sfxVolume = sv;
+          this.audio.setSfxVolume(sv);
+          s.persistSave();
+          if (u.labelSfx) u.labelSfx.textContent = `${Math.round(sv * 100)}%`;
+        });
+      }
       click(u.btnTestChime, () => {
         this.audio.playNote('C4', 0.48, 0);
         this.audio.playNote('E4', 0.44, 0.08);
