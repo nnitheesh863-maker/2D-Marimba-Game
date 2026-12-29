@@ -2107,6 +2107,11 @@
       this.undoCount = 0;
       this.mistakes = 0;
       this.chordAuditioned = false;
+      this.marimbaSuccessCount = 0;
+      this.marimbaErrorCount = 0;
+      this.levelElapsedSec = 0;
+      this._lastTimerText = '';
+      this.scoreAnimRaf = null;
       this.activeBars = new Set();
 
       // Pointer & planimeter smoothing
@@ -2167,6 +2172,8 @@
         bestScores: {},
         bestAccuracy: {},
         bestPerimeter: {},
+        bestTimes: {},
+        bestGrades: {},
         replays: {},
         achievements: {},
         lastPlayedIndex: 0,
@@ -2192,6 +2199,8 @@
           const bestScores = (parsed.bestScores && typeof parsed.bestScores === 'object') ? { ...parsed.bestScores } : {};
           const bestAccuracy = (parsed.bestAccuracy && typeof parsed.bestAccuracy === 'object') ? { ...parsed.bestAccuracy } : {};
           const bestPerimeter = (parsed.bestPerimeter && typeof parsed.bestPerimeter === 'object') ? { ...parsed.bestPerimeter } : {};
+          const bestTimes = (parsed.bestTimes && typeof parsed.bestTimes === 'object') ? { ...parsed.bestTimes } : {};
+          const bestGrades = (parsed.bestGrades && typeof parsed.bestGrades === 'object') ? { ...parsed.bestGrades } : {};
           const replays = (parsed.replays && typeof parsed.replays === 'object') ? { ...parsed.replays } : {};
           const achievements = (parsed.achievements && typeof parsed.achievements === 'object') ? { ...parsed.achievements } : {};
           // Migrate legacy star-only saves cleanly
@@ -2207,6 +2216,8 @@
             bestScores,
             bestAccuracy,
             bestPerimeter,
+            bestTimes,
+            bestGrades,
             replays,
             achievements,
             lastPlayedIndex: Number.isInteger(parsed.lastPlayedIndex)
@@ -2443,6 +2454,8 @@
       this.save.bestScores = {};
       this.save.bestAccuracy = {};
       this.save.bestPerimeter = {};
+      this.save.bestTimes = {};
+      this.save.bestGrades = {};
       this.save.replays = {};
       this.save.achievements = {};
       this.save.lastPlayedIndex = 0;
@@ -2539,6 +2552,7 @@
       }
 
       const fail = msg => {
+        this.marimbaErrorCount = (this.marimbaErrorCount || 0) + 1;
         this.audio.playCommandError();
         this.marimba.strikeNote(note, 0.45, 'planimeter', hitRatio);
         this.marimba.flashKeyFeedback(note, 'err');
@@ -2548,6 +2562,7 @@
       };
 
       const succeed = (msg, fbType = 'ok', soundNote = note) => {
+        this.marimbaSuccessCount = (this.marimbaSuccessCount || 0) + 1;
         this.audio.playCommandSuccess(soundNote);
         this.marimba.strikeNote(note, 0.82, 'planimeter', hitRatio);
         this.marimba.flashKeyFeedback(note, fbType);
@@ -2564,6 +2579,7 @@
           const prevClosed = this.closed;
           this.handlePegClick(peg);
           if (this.closed && !prevClosed) {
+            this.marimbaSuccessCount = (this.marimbaSuccessCount || 0) + 1;
             const m = PlanimeterEngine.measure(this.vertices, true, this.save.unit, this.save.precision);
             this.marimba.flashKeyFeedback(note, 'done');
             this.setDrawerFeedback(`★ Boundary sealed · ${m.areaText}`, 'done');
@@ -2627,6 +2643,7 @@
             return;
           }
           const exact = this.mode === 'PLAYING' && this.closed && Math.abs(m.absAreaGrid - this.level.targetArea) < 0.02;
+          this.marimbaSuccessCount = (this.marimbaSuccessCount || 0) + 1;
           this.audio.playMeasurementComplete(this.level.bars ? this.level.bars.map(b => b.note) : null, exact);
           this.marimba.strikeNote(note, 0.9, 'planimeter', hitRatio);
           this.marimba.flashKeyFeedback(note, exact ? 'done' : 'ok');
@@ -2910,6 +2927,14 @@
       this.undoCount = 0;
       this.mistakes = 0;
       this.chordAuditioned = false;
+      this.marimbaSuccessCount = 0;
+      this.marimbaErrorCount = 0;
+      this.levelElapsedSec = 0;
+      this._lastTimerText = '';
+      if (this.scoreAnimRaf) {
+        cancelAnimationFrame(this.scoreAnimRaf);
+        this.scoreAnimRaf = null;
+      }
       this.tutorialActive = (this.level.id === 1);
       this.tutorialStep = 0;
       this.tutorialDismissed = false;
@@ -3151,6 +3176,9 @@
     auditionMissionChord() {
       if (!this.level || !this.level.bars) return;
       const notes = this.level.bars.map(b => b.note);
+      if (!this.chordAuditioned) {
+        this.marimbaSuccessCount = (this.marimbaSuccessCount || 0) + 1;
+      }
       this.chordAuditioned = true;
       if (this.marimba) this.marimba.playChord(notes);
       else this.audio.playVictoryChord(notes);
@@ -3163,6 +3191,72 @@
       if (!targetArea || targetArea <= 0) return 100;
       const err = Math.abs(absArea - targetArea);
       return MathUtil.clamp(100 - (err / targetArea) * 100, 0, 100);
+    }
+
+    formatDuration(sec) {
+      const total = Math.max(0, Math.floor(sec || 0));
+      const m = Math.floor(total / 60);
+      const s = total % 60;
+      return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    getLevelParTime() {
+      if (this.baseLevel && typeof this.baseLevel.parTime === 'number') return this.baseLevel.parTime;
+      const phases = this.totalPhases || 1;
+      const perim = (this.level && this.level.parPerimeter) ? this.level.parPerimeter : 14;
+      return Math.round(phases > 1 ? 90 : 28 + perim * 1.4);
+    }
+
+    computePerformanceGrade(accuracyPct, marimbaRatio, timeRatio, mistakes, parBonus) {
+      const cleanRatio = MathUtil.clamp(1 - (mistakes || 0) * 0.22, 0, 1);
+      const idx = accuracyPct * 0.42 + (marimbaRatio * 100) * 0.20 + (timeRatio * 100) * 0.18 + (cleanRatio * 100) * 0.14 + (parBonus ? 6 : 0);
+      if (idx >= 95 && mistakes === 0) return { grade: 'S+', cls: 'grade-sp', label: 'Virtuoso Laureate' };
+      if (idx >= 88) return { grade: 'S',  cls: 'grade-s',  label: 'Master Planimetrist' };
+      if (idx >= 77) return { grade: 'A',  cls: 'grade-a',  label: 'Precision Scholar' };
+      if (idx >= 64) return { grade: 'B',  cls: 'grade-b',  label: 'Lab Apprentice' };
+      return { grade: 'C', cls: 'grade-c', label: 'Calibration Pass' };
+    }
+
+    animateScoreResults(targetScore, bars) {
+      if (this.scoreAnimRaf) {
+        cancelAnimationFrame(this.scoreAnimRaf);
+        this.scoreAnimRaf = null;
+      }
+      const el = this.ui.statScore;
+      const reduced = !!(this.save && this.save.reducedMotion);
+      if (el) {
+        if (reduced) {
+          el.textContent = targetScore.toLocaleString();
+        } else {
+          const start = performance.now();
+          const dur = 820;
+          const step = now => {
+            const t = MathUtil.clamp((now - start) / dur, 0, 1);
+            const eased = 1 - Math.pow(1 - t, 3);
+            el.textContent = Math.round(targetScore * eased).toLocaleString();
+            if (t < 1) {
+              this.scoreAnimRaf = requestAnimationFrame(step);
+            } else {
+              el.textContent = targetScore.toLocaleString();
+              this.scoreAnimRaf = null;
+            }
+          };
+          el.textContent = '0';
+          this.scoreAnimRaf = requestAnimationFrame(step);
+        }
+      }
+      bars.forEach((b, idx) => {
+        if (!b.fill) return;
+        const pct = MathUtil.clamp(Math.round(b.pct), 0, 100);
+        if (reduced) {
+          b.fill.style.width = `${pct}%`;
+        } else {
+          b.fill.style.width = '0%';
+          setTimeout(() => {
+            if (b.fill) b.fill.style.width = `${pct}%`;
+          }, 90 + idx * 85);
+        }
+      });
     }
 
     syncMissionCard() {
@@ -3593,6 +3687,17 @@
         }
 
         const perim = m.perimeter;
+        const elapsedSec = Math.max(1, Math.round(this.levelElapsedSec || 0));
+        const parTime = this.getLevelParTime();
+        const barHits = requiredBars.length;
+        const marimbaHits = (this.marimbaSuccessCount || 0) + barHits;
+        const marimbaErrs = this.marimbaErrorCount || 0;
+        const marimbaRatio = MathUtil.clamp(
+          (marimbaHits / Math.max(1, marimbaHits + marimbaErrs)) * (this.chordAuditioned ? 1 : 0.85),
+          0, 1
+        );
+        const timeRatio = MathUtil.clamp(1 - (elapsedSec - parTime * 0.5) / (parTime * 1.6), 0.15, 1);
+
         let stars = 1;
         if (perim <= this.level.parPerimeter + 2.5 && (this.mistakes || 0) <= 3) stars = 2;
         if (Math.abs(absA - target) <= 0.02 && perim <= this.level.parPerimeter + 0.15 && (this.mistakes || 0) <= 1) stars = 3;
@@ -3600,9 +3705,13 @@
         const basePts = this.totalPhases > 1 ? 1500 : 1000;
         const accPts = Math.round(accuracyPct * 5);
         const parPts = perim <= this.level.parPerimeter + 0.15 ? 250 : 0;
+        const marimbaPts = Math.max(0, Math.min(250, marimbaHits * 45 - marimbaErrs * 25));
+        const timePts = Math.round(300 * timeRatio);
         const attPts = this.maxAttempts > 0 ? this.attemptsLeft * 100 : 0;
-        const cleanPts = (this.mistakes || 0) === 0 ? 250 : (this.mistakes === 1 ? 120 : 0);
-        const totalScore = basePts + accPts + parPts + cleanPts + attPts;
+        const mCount = this.mistakes || 0;
+        const cleanPts = mCount === 0 ? 250 : (mCount === 1 ? 120 : -Math.min(200, (mCount - 1) * 40));
+        const totalScore = Math.max(basePts, basePts + accPts + parPts + marimbaPts + timePts + cleanPts + attPts);
+        const perf = this.computePerformanceGrade(accuracyPct, marimbaRatio, timeRatio, mCount, parPts > 0);
 
         const lvlId = this.level.id;
         const isReplay = this.isLevelCompleted(lvlId);
@@ -3610,6 +3719,9 @@
         const prevBestScore = this.save.bestScores[lvlId] || 0;
         const prevBestAcc = typeof this.save.bestAccuracy[lvlId] === 'number' ? this.save.bestAccuracy[lvlId] : -1;
         const prevBestPerim = typeof this.save.bestPerimeter[lvlId] === 'number' ? this.save.bestPerimeter[lvlId] : Infinity;
+        const prevBestTime = typeof this.save.bestTimes[lvlId] === 'number' ? this.save.bestTimes[lvlId] : Infinity;
+        const gradeOrder = { 'S+': 5, 'S': 4, 'A': 3, 'B': 2, 'C': 1 };
+        const prevGrade = this.save.bestGrades[lvlId];
         const wasLockedNext = this.levelIndex < LevelLibrary.length - 1 && !this.isLevelUnlocked(this.levelIndex + 1);
         const isNewBestScore = totalScore > prevBestScore && prevBestScore > 0;
         const improvedScore = totalScore > prevBestScore;
@@ -3620,18 +3732,22 @@
         if (totalScore > prevBestScore) this.save.bestScores[lvlId] = totalScore;
         if (accuracyPct > prevBestAcc) this.save.bestAccuracy[lvlId] = Math.round(accuracyPct * 10) / 10;
         if (perim < prevBestPerim) this.save.bestPerimeter[lvlId] = Math.round(perim * 100) / 100;
+        if (elapsedSec < prevBestTime) this.save.bestTimes[lvlId] = elapsedSec;
+        if (!prevGrade || (gradeOrder[perf.grade] || 0) > (gradeOrder[prevGrade] || 0)) {
+          this.save.bestGrades[lvlId] = perf.grade;
+        }
         this.persistSave();
 
         const newAchievements = this.evaluateAchievements({
           levelId: lvlId,
           accuracyPct,
-          mistakes: this.mistakes || 0,
+          mistakes: mCount,
           stars,
           isReplay,
           improvedScore: isNewBestScore
         });
         this.syncMenuSummary();
-        this.showMissionFeedback(`✓ Challenge complete · ${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}% accuracy!`, true);
+        this.showMissionFeedback(`✓ Challenge complete · ${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}% accuracy · ${perf.grade}!`, true);
 
         const notes = requiredBars.map(b => b.note);
         this.audio.playVictoryChord(notes);
@@ -3655,6 +3771,11 @@
         this.ui.completeStars.innerHTML = [1, 2, 3].map(s =>
           s <= stars ? '<span class="star-on">★</span>' : '<span>★</span>'
         ).join('');
+        if (this.ui.completeGradePill) {
+          this.ui.completeGradePill.textContent = perf.grade;
+          this.ui.completeGradePill.className = `grade-pill ${perf.cls}`;
+        }
+        if (this.ui.completeGradeLabel) this.ui.completeGradeLabel.textContent = perf.label;
         if (this.ui.completeUnlockBadge) {
           const showUnlock = wasLockedNext && this.levelIndex < LevelLibrary.length - 1;
           this.ui.completeUnlockBadge.classList.toggle('hidden', !showUnlock);
@@ -3662,22 +3783,25 @@
             this.ui.completeUnlockText.textContent = `FOLIO ${Config.ROMAN[this.levelIndex + 1]} UNLOCKED!`;
           }
         }
-        if (this.ui.statScore) this.ui.statScore.textContent = totalScore.toLocaleString();
         if (this.ui.statNewBest) this.ui.statNewBest.classList.toggle('hidden', !improvedScore);
         if (this.ui.statScoreBreak) {
-          const parts = [`Base ${basePts}`, `Acc +${accPts}`];
+          const parts = [`Base ${basePts}`, `Acc +${accPts}`, `Marimba +${marimbaPts}`, `Time +${timePts}`];
           if (parPts) parts.push(`Par +${parPts}`);
           if (attPts) parts.push(`Left +${attPts}`);
-          if (cleanPts) parts.push(`Clean +${cleanPts}`);
+          if (cleanPts !== 0) parts.push(`Clean ${cleanPts > 0 ? `+${cleanPts}` : cleanPts}`);
           this.ui.statScoreBreak.textContent = parts.join(' · ');
         }
         if (this.ui.statRecordMeta) {
           const bestSc = this.save.bestScores[lvlId] || totalScore;
-          const bestAc = this.save.bestAccuracy[lvlId];
+          const bestTm = this.save.bestTimes[lvlId] || elapsedSec;
           const plays = this.save.replays[lvlId] || 1;
           this.ui.statRecordMeta.textContent =
-            `Best: ${bestSc.toLocaleString()} · Best Acc: ${bestAc}% · Plays: ${plays}`;
+            `Best: ${bestSc.toLocaleString()} · Best Time: ${this.formatDuration(bestTm)} · Plays: ${plays}`;
         }
+        if (this.ui.sbpAccPts) this.ui.sbpAccPts.textContent = `+${accPts}`;
+        if (this.ui.sbpMarimbaPts) this.ui.sbpMarimbaPts.textContent = `+${marimbaPts}`;
+        if (this.ui.sbpTimePts) this.ui.sbpTimePts.textContent = `+${timePts}`;
+        if (this.ui.sbpCleanPts) this.ui.sbpCleanPts.textContent = cleanPts >= 0 ? `+${cleanPts}` : `${cleanPts}`;
         if (this.ui.completeAchievements) {
           this.ui.completeAchievements.classList.toggle('hidden', newAchievements.length === 0);
           this.ui.completeAchievements.innerHTML = newAchievements.map(a =>
@@ -3686,7 +3810,9 @@
         }
         this.ui.statArea.textContent = PlanimeterEngine.formatArea(absA, this.save.unit, this.save.precision);
         if (this.ui.statAccuracy) this.ui.statAccuracy.textContent = `${accuracyPct.toFixed(accuracyPct === 100 ? 0 : 1)}%`;
-        if (this.ui.statMistakes) this.ui.statMistakes.textContent = String(this.mistakes || 0);
+        if (this.ui.statTime) this.ui.statTime.textContent = this.formatDuration(elapsedSec);
+        if (this.ui.statMistakes) this.ui.statMistakes.textContent = String(mCount);
+        if (this.ui.statMarimba) this.ui.statMarimba.textContent = `${marimbaHits} hit${marimbaHits === 1 ? '' : 's'}`;
         this.ui.statLen.textContent = `${PlanimeterEngine.formatLength(perim, this.save.unit, Math.min(1, this.save.precision), false)} / ${PlanimeterEngine.formatLength(this.level.parPerimeter, this.save.unit, Math.min(1, this.save.precision), false)}`;
         this.ui.statChord.textContent = notes.join(' · ');
         this.ui.btnNextLevel.textContent =
@@ -3698,6 +3824,12 @@
           this.winTimer = null;
           if (this.mode === 'PLAYING' && this.closed && this.level.id === wonLevelId) {
             this.setMode('LEVEL_COMPLETE');
+            this.animateScoreResults(totalScore, [
+              { fill: this.ui.sbpAccFill,     pct: accuracyPct },
+              { fill: this.ui.sbpMarimbaFill, pct: (marimbaPts / 250) * 100 },
+              { fill: this.ui.sbpTimeFill,    pct: (timePts / 300) * 100 },
+              { fill: this.ui.sbpCleanFill,   pct: cleanPts >= 0 ? (cleanPts / 250) * 100 : 8 }
+            ]);
           }
         }, 780);
       } else {
@@ -3775,6 +3907,15 @@
       if (this.blockedFlash > 0) {
         this.blockedFlash = Math.max(0, this.blockedFlash - dt * 2.2);
         if (this.blockedFlash <= 0.01) this.blockedDampener = null;
+      }
+
+      if (this.mode === 'PLAYING' && !this.winTimer) {
+        this.levelElapsedSec = (this.levelElapsedSec || 0) + dt;
+        const timerStr = this.formatDuration(this.levelElapsedSec);
+        if (this.ui.mcTimer && this._lastTimerText !== timerStr) {
+          this._lastTimerText = timerStr;
+          this.ui.mcTimer.textContent = timerStr;
+        }
       }
 
       // Advance moving measurement target bars smoothly using delta-time!
@@ -4009,11 +4150,13 @@
             : '<span class="tile-status-pill pill-lock">LOCK</span>');
         const bestSc = this.save.bestScores[lvl.id] || 0;
         const bestAcc = this.save.bestAccuracy[lvl.id];
+        const bestGr = this.save.bestGrades[lvl.id];
         const plays = this.save.replays[lvl.id] || 0;
         const hasPhases = Array.isArray(lvl.phases) && lvl.phases.length > 1;
         const recordRow = done ? `
           <div class="tile-records">
             <span class="tile-rec-chip rec-gold">BEST ${bestSc.toLocaleString()}</span>
+            ${bestGr ? `<span class="tile-rec-chip rec-gold">${bestGr}</span>` : ''}
             ${typeof bestAcc === 'number' ? `<span class="tile-rec-chip">${bestAcc}%</span>` : ''}
             ${plays > 0 ? `<span class="tile-rec-chip">${plays}×</span>` : ''}
           </div>
@@ -6741,12 +6884,25 @@
         completeEyebrow: id('complete-eyebrow'),
         completeTitle: id('complete-title'),
         completeStars: id('complete-stars'),
+        completeGradePill: id('complete-grade-pill'),
+        completeGradeLabel: id('complete-grade-label'),
+        sbpAccPts: id('sbp-acc-pts'),
+        sbpAccFill: id('sbp-acc-fill'),
+        sbpMarimbaPts: id('sbp-marimba-pts'),
+        sbpMarimbaFill: id('sbp-marimba-fill'),
+        sbpTimePts: id('sbp-time-pts'),
+        sbpTimeFill: id('sbp-time-fill'),
+        sbpCleanPts: id('sbp-clean-pts'),
+        sbpCleanFill: id('sbp-clean-fill'),
         statArea: id('stat-area'),
         statAccuracy: id('stat-accuracy'),
+        statTime: id('stat-time'),
         statMistakes: id('stat-mistakes'),
+        statMarimba: id('stat-marimba'),
         statLen: id('stat-len'),
         statChord: id('stat-chord'),
         missionCard: id('mission-card'),
+        mcTimer: id('mc-timer'),
         mcShapeBadge: id('mc-shape-badge'),
         mcTol: id('mc-tolerance'),
         mcAccuracy: id('mc-accuracy'),

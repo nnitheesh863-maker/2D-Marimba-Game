@@ -187,6 +187,7 @@
           </ul>
           <div class="mc-meta-row">
             <span id="mc-mistakes" class="mc-mistakes">Mistakes: <strong>0</strong></span>
+            <span id="mc-timer" class="mc-timer" title="Elapsed Time">0:00</span>
             <div class="mc-quick-btns">
               <button id="btn-mc-chord" class="mc-chip" title="Audition required marimba chord">♪ Chord</button>
               <button id="btn-mc-keys" class="mc-chip" title="Open Musical Command Keyboard (K)">⌨ Keys</button>
@@ -698,18 +699,40 @@
           <div class="complete-eyebrow" id="complete-eyebrow">Folio Harmonized</div>
           <h2 id="complete-title" class="center-heading">First Resonance</h2>
           <div id="complete-stars" class="complete-stars" aria-label="Stars earned"></div>
+          <div id="complete-grade-row" class="complete-grade-row">
+            <span id="complete-grade-pill" class="grade-pill grade-s">S+</span>
+            <span id="complete-grade-label" class="grade-label">Virtuoso Laureate</span>
+          </div>
           <div id="complete-unlock-badge" class="unlock-badge hidden">
             <span class="unlock-spark">✦</span>
             <span id="complete-unlock-text">FOLIO II UNLOCKED!</span>
           </div>
           <div id="complete-score-banner" class="score-banner">
-            <span class="sb-label">SCORE</span>
+            <span class="sb-label">TOTAL SCORE</span>
             <div class="sb-val-row">
               <strong id="stat-score">1,500</strong>
               <span id="stat-new-best" class="new-best-pill hidden">NEW BEST!</span>
             </div>
             <span id="stat-score-break" class="sb-break">Base 1000 · Acc +500</span>
             <span id="stat-record-meta" class="sb-record">Best: 1,500 · Best Acc: 100%</span>
+          </div>
+          <div id="score-bars-panel" class="score-bars-panel">
+            <div class="sbp-row">
+              <div class="sbp-head"><span>Accuracy</span><strong id="sbp-acc-pts">+500</strong></div>
+              <div class="sbp-track"><div id="sbp-acc-fill" class="sbp-fill fill-teal" style="width:0%"></div></div>
+            </div>
+            <div class="sbp-row">
+              <div class="sbp-head"><span>Marimba Mastery</span><strong id="sbp-marimba-pts">+180</strong></div>
+              <div class="sbp-track"><div id="sbp-marimba-fill" class="sbp-fill fill-gold" style="width:0%"></div></div>
+            </div>
+            <div class="sbp-row">
+              <div class="sbp-head"><span>Completion Speed</span><strong id="sbp-time-pts">+240</strong></div>
+              <div class="sbp-track"><div id="sbp-time-fill" class="sbp-fill fill-mint" style="width:0%"></div></div>
+            </div>
+            <div class="sbp-row">
+              <div class="sbp-head"><span>Clean Precision</span><strong id="sbp-clean-pts">+250</strong></div>
+              <div class="sbp-track"><div id="sbp-clean-fill" class="sbp-fill fill-amber" style="width:0%"></div></div>
+            </div>
           </div>
           <div id="complete-achievements" class="complete-achievements hidden"></div>
           <div class="complete-stats">
@@ -722,8 +745,16 @@
               <strong id="stat-accuracy">100%</strong>
             </div>
             <div class="stat-box">
+              <span class="stat-label">Time</span>
+              <strong id="stat-time">0:18</strong>
+            </div>
+            <div class="stat-box">
               <span class="stat-label">Mistakes</span>
               <strong id="stat-mistakes">0</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Marimba</span>
+              <strong id="stat-marimba">4 hits</strong>
             </div>
             <div class="stat-box">
               <span class="stat-label">Perimeter</span>

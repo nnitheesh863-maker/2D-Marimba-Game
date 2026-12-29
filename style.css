@@ -2789,6 +2789,105 @@ kbd {
 /* =========================================================
    RESPONSIVE BREAKPOINTS
    ========================================================= */
+.mc-timer {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--teal);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(7, 17, 34, 0.72);
+  border: 1px solid rgba(79, 209, 197, 0.25);
+}
+
+.complete-grade-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin: 0 auto 12px;
+  padding: 5px 14px 5px 6px;
+  border-radius: 999px;
+  background: rgba(6, 16, 32, 0.72);
+  border: 1px solid rgba(228, 185, 92, 0.34);
+}
+
+.grade-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.grade-pill.grade-sp { background: linear-gradient(135deg, #ffe8a3, #72ffd0); color: #061322; box-shadow: 0 0 14px rgba(114, 255, 208, 0.45); }
+.grade-pill.grade-s  { background: linear-gradient(135deg, #ffd978, #d99b38); color: #061322; }
+.grade-pill.grade-a  { background: rgba(79, 209, 197, 0.24); border: 1px solid rgba(79, 209, 197, 0.65); color: #9cf8ea; }
+.grade-pill.grade-b  { background: rgba(242, 207, 120, 0.18); border: 1px solid rgba(242, 207, 120, 0.5); color: #ffe8a3; }
+.grade-pill.grade-c  { background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.25); color: var(--ink-secondary); }
+
+.grade-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.score-bars-panel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(5, 13, 27, 0.56);
+  border: 1px solid rgba(228, 185, 92, 0.2);
+}
+
+.sbp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sbp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
+
+.sbp-head strong {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--gold-bright);
+}
+
+.sbp-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.sbp-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.72s var(--ease-out);
+}
+
+.fill-teal  { background: linear-gradient(90deg, #2b9b90, #59e3d5); }
+.fill-gold  { background: linear-gradient(90deg, #b8842e, #ffe8a3); }
+.fill-mint  { background: linear-gradient(90deg, #2ca375, #72ffd0); }
+.fill-amber { background: linear-gradient(90deg, #c97f36, #ffd17a); }
+
 @media (max-width: 900px) {
   .level-name { display: none; }
   .hud-bar { padding: 6px 8px; gap: 5px; }
