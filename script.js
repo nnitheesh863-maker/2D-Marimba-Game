@@ -851,6 +851,10 @@
       this.shakeTime = 0;
       this.shakeMag = 0;
       this.reducedMotion = false;
+      this.waveEnergy = 0;
+      this.wavePhase = 0;
+      this.bubbleX = 0;
+      this.bubbleVel = 0;
     }
 
     reset() {
@@ -860,11 +864,12 @@
       this.barVib.clear();
       this.shakeTime = 0;
       this.shakeMag = 0;
-      this.reducedMotion = false;
+      this.waveEnergy = 0;
     }
 
     triggerBarVibration(barId, strength = 1.0) {
       this.barVib.set(barId, { amp: Math.min(1.6, strength), phase: 0 });
+      this.waveEnergy = Math.min(1.8, this.waveEnergy + strength * 0.72);
     }
 
     getBarOffset(barId) {
@@ -959,6 +964,18 @@
       if (this.shakeTime > 0) {
         this.shakeTime = Math.max(0, this.shakeTime - dt);
       }
+      // Delta-time acoustic oscilloscope & damped spirit-level bubble physics
+      this.wavePhase += dt * (this.reducedMotion ? 1.8 : 4.2 + this.waveEnergy * 5.0);
+      this.waveEnergy *= Math.pow(0.16, dt);
+      if (this.waveEnergy < 0.005) this.waveEnergy = 0;
+    }
+
+    updateSpiritLevel(dt, targetShift) {
+      const spring = 28;
+      const damp = 7.2;
+      const acc = (MathUtil.clamp(targetShift, -1, 1) - this.bubbleX) * spring - this.bubbleVel * damp;
+      this.bubbleVel += acc * dt;
+      this.bubbleX = MathUtil.clamp(this.bubbleX + this.bubbleVel * dt, -1, 1);
     }
   }
 
@@ -1891,155 +1908,38 @@
       const gridAlpha = gridStyle === 'subtle' ? 0.08 : gridStyle === 'blueprint' ? 0.24 : 0.14;
       const subAlpha = gridStyle === 'subtle' ? 0.0 : gridStyle === 'blueprint' ? 0.08 : 0.04;
 
-      // 1. Dark Navy Scientific Optical Plate & Drafting Frame
+      // 1. Dark Navy Scientific Optical Plate & Drafting Frame (cached once per grid setting!)
       const pc = document.createElement('canvas');
       pc.width = Config.WORLD_W;
       pc.height = Config.WORLD_H;
       const pctx = pc.getContext('2d');
 
-      // Deep midnight navy laboratory backdrop
-      const deskGrad = pctx.createRadialGradient(600, 360, 140, 600, 380, 760);
-      deskGrad.addColorStop(0, '#0e203d');
-      deskGrad.addColorStop(0.58, '#071122');
-      deskGrad.addColorStop(1, '#040811');
-      pctx.fillStyle = deskGrad;
-      pctx.fillRect(0, 0, Config.WORLD_W, Config.WORLD_H);
+      const matX = Config.ORIGIN_X - 48;
+      const matY = Config.ORIGIN_Y - 42;
+      const matW = Config.GRID_COLS * Config.CELL + 96;
+      const matH = Config.GRID_ROWS * Config.CELL + 84;
 
-      // Subtle outer precision grid across table surround
-      pctx.save();
-      pctx.strokeStyle = 'rgba(79, 209, 197, 0.04)';
-      pctx.lineWidth = 1;
-      for (let x = 0; x <= Config.WORLD_W; x += 60) {
-        pctx.beginPath(); pctx.moveTo(x, 0); pctx.lineTo(x, Config.WORLD_H); pctx.stroke();
-      }
-      for (let y = 0; y <= Config.WORLD_H; y += 60) {
-        pctx.beginPath(); pctx.moveTo(0, y); pctx.lineTo(Config.WORLD_W, y); pctx.stroke();
-      }
-      pctx.restore();
+      // Reusable background, board, coordinate grid, dual rulers & scientific decorations
+      this.drawLabBackground(pctx, Config.WORLD_W, Config.WORLD_H);
+      this.drawMeasurementBoard(pctx, matX, matY, matW, matH);
+      this.drawScientificDecorations(pctx, matX, matY, matW, matH);
+      this.drawCoordinateGrid(pctx, Config.ORIGIN_X, Config.ORIGIN_Y, Config.GRID_COLS, Config.GRID_ROWS, Config.CELL, gridStyle, gridAlpha, subAlpha);
 
-      // Main anodized dark-glass optical plate
-      const matX = Config.ORIGIN_X - 42;
-      const matY = Config.ORIGIN_Y - 38;
-      const matW = Config.GRID_COLS * Config.CELL + 84;
-      const matH = Config.GRID_ROWS * Config.CELL + 76;
+      // Four precision calibrated rulers framing the coordinate plate
+      this.drawRuler(pctx, Config.ORIGIN_X, Config.ORIGIN_Y - 30, Config.GRID_COLS * Config.CELL, 22, 'top', Config.GRID_COLS, 'u');
+      this.drawRuler(pctx, Config.ORIGIN_X, Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL + 8, Config.GRID_COLS * Config.CELL, 22, 'bottom', Config.GRID_COLS, 'u');
+      this.drawRuler(pctx, Config.ORIGIN_X - 36, Config.ORIGIN_Y, Config.GRID_ROWS * Config.CELL, 26, 'left', Config.GRID_ROWS, 'u');
+      this.drawRuler(pctx, Config.ORIGIN_X + Config.GRID_COLS * Config.CELL + 10, Config.ORIGIN_Y, Config.GRID_ROWS * Config.CELL, 26, 'right', Config.GRID_ROWS, 'u');
 
-      pctx.save();
-      pctx.shadowColor = 'rgba(0, 4, 14, 0.72)';
-      pctx.shadowBlur = 40;
-      pctx.shadowOffsetY = 12;
-      const matGrad = pctx.createLinearGradient(matX, matY, matX + matW, matY + matH);
-      matGrad.addColorStop(0, '#0c1c36');
-      matGrad.addColorStop(0.5, '#091529');
-      matGrad.addColorStop(1, '#061020');
-      pctx.fillStyle = matGrad;
-      this.roundRectPath(pctx, matX, matY, matW, matH, 18);
-      pctx.fill();
-      pctx.restore();
-
-      // Soft inner top sheen on glass plate
-      pctx.save();
-      const sheen = pctx.createLinearGradient(matX, matY, matX, matY + 120);
-      sheen.addColorStop(0, 'rgba(130, 178, 240, 0.08)');
-      sheen.addColorStop(1, 'rgba(130, 178, 240, 0)');
-      pctx.fillStyle = sheen;
-      this.roundRectPath(pctx, matX, matY, matW, matH, 18);
-      pctx.fill();
-      pctx.restore();
-
-      // Brushed gold double hairline optical frame
-      pctx.strokeStyle = 'rgba(228, 185, 92, 0.56)';
-      pctx.lineWidth = 2;
-      this.roundRectPath(pctx, matX + 4, matY + 4, matW - 8, matH - 8, 15);
-      pctx.stroke();
-      pctx.strokeStyle = 'rgba(79, 209, 197, 0.2)';
-      pctx.lineWidth = 1;
-      this.roundRectPath(pctx, matX + 11, matY + 11, matW - 22, matH - 22, 11);
-      pctx.stroke();
-
-      // Precision brass corner registration rivets
-      const corners = [
-        [matX + 20, matY + 20],
-        [matX + matW - 20, matY + 20],
-        [matX + matW - 20, matY + matH - 20],
-        [matX + 20, matY + matH - 20]
+      // Four decorative brass hex-socket screws at board corners
+      const screwPts = [
+        [matX + 14, matY + 14],
+        [matX + matW - 14, matY + 14],
+        [matX + matW - 14, matY + matH - 14],
+        [matX + 14, matY + matH - 14]
       ];
-      for (const [cx, cy] of corners) {
-        pctx.fillStyle = '#d9aa4c';
-        pctx.beginPath();
-        pctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
-        pctx.fill();
-        pctx.fillStyle = '#fff0c2';
-        pctx.beginPath();
-        pctx.arc(cx - 1.1, cy - 1.1, 1.4, 0, Math.PI * 2);
-        pctx.fill();
-      }
-
-      // Precision compass rose / metrology reticle watermark
-      const cx0 = Config.ORIGIN_X + Config.GRID_COLS * Config.CELL * 0.5;
-      const cy0 = Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL * 0.5;
-      pctx.save();
-      pctx.translate(cx0, cy0);
-      pctx.strokeStyle = 'rgba(228, 185, 92, 0.08)';
-      pctx.lineWidth = 1.2;
-      pctx.beginPath(); pctx.arc(0, 0, 196, 0, Math.PI * 2); pctx.stroke();
-      pctx.strokeStyle = 'rgba(79, 209, 197, 0.07)';
-      pctx.beginPath(); pctx.arc(0, 0, 148, 0, Math.PI * 2); pctx.stroke();
-      pctx.strokeStyle = 'rgba(228, 185, 92, 0.1)';
-      for (let i = 0; i < 36; i++) {
-        const ang = (i * Math.PI) / 18;
-        const rIn = i % 3 === 0 ? 182 : 189;
-        pctx.beginPath();
-        pctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
-        pctx.lineTo(Math.cos(ang) * 196, Math.sin(ang) * 196);
-        pctx.stroke();
-      }
-      pctx.restore();
-
-      // Fine sub-gridlines (quarter/half cell divisions)
-      if (subAlpha > 0) {
-        pctx.strokeStyle = `rgba(79, 209, 197, ${subAlpha})`;
-        pctx.lineWidth = 0.8;
-        const half = Config.CELL * 0.5;
-        for (let c = 0; c < Config.GRID_COLS; c++) {
-          const x = Config.ORIGIN_X + c * Config.CELL + half;
-          pctx.beginPath(); pctx.moveTo(x, Config.ORIGIN_Y); pctx.lineTo(x, Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL); pctx.stroke();
-        }
-        for (let r = 0; r < Config.GRID_ROWS; r++) {
-          const y = Config.ORIGIN_Y + r * Config.CELL + half;
-          pctx.beginPath(); pctx.moveTo(Config.ORIGIN_X, y); pctx.lineTo(Config.ORIGIN_X + Config.GRID_COLS * Config.CELL, y); pctx.stroke();
-        }
-      }
-
-      // Primary coordinate gridlines
-      pctx.strokeStyle = gridStyle === 'blueprint'
-        ? `rgba(79, 209, 197, ${gridAlpha})`
-        : `rgba(228, 185, 92, ${gridAlpha})`;
-      pctx.lineWidth = 1;
-      for (let c = 0; c <= Config.GRID_COLS; c++) {
-        const x = Config.ORIGIN_X + c * Config.CELL;
-        pctx.beginPath();
-        pctx.moveTo(x, Config.ORIGIN_Y);
-        pctx.lineTo(x, Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL);
-        pctx.stroke();
-      }
-      for (let r = 0; r <= Config.GRID_ROWS; r++) {
-        const y = Config.ORIGIN_Y + r * Config.CELL;
-        pctx.beginPath();
-        pctx.moveTo(Config.ORIGIN_X, y);
-        pctx.lineTo(Config.ORIGIN_X + Config.GRID_COLS * Config.CELL, y);
-        pctx.stroke();
-      }
-
-      // Axis coordinate numerals along top & left plate margins
-      pctx.fillStyle = 'rgba(228, 185, 92, 0.62)';
-      pctx.font = '600 10.5px ui-monospace, Consolas, monospace';
-      pctx.textAlign = 'center';
-      pctx.textBaseline = 'middle';
-      for (let c = 0; c <= Config.GRID_COLS; c++) {
-        pctx.fillText(String(c), Config.ORIGIN_X + c * Config.CELL, Config.ORIGIN_Y - 19);
-      }
-      for (let r = 0; r <= Config.GRID_ROWS; r++) {
-        pctx.fillText(String(r), Config.ORIGIN_X - 21, Config.ORIGIN_Y + r * Config.CELL);
+      for (const [sx, sy] of screwPts) {
+        this.drawBrassScrew(pctx, sx, sy, 5.2);
       }
 
       this.textures.board = pc;
@@ -2075,6 +1975,618 @@
       dctx.lineTo(14, 0);
       dctx.stroke();
       this.textures.deadZoneHatch = this.ctx.createPattern(dc, 'repeat');
+    }
+
+    /* -----------------------------------------------------------------
+       REUSABLE DRAWING PRIMITIVES
+       (Background · Board · Grids · Rulers · Shapes · Measurements ·
+        Instrument Components · Shadows · Highlights · Live FX)
+       ----------------------------------------------------------------- */
+
+    /** Shadow helper that scopes elevation shadows cleanly without leaking state */
+    withDropShadow(ctx, { color = 'rgba(0, 4, 14, 0.55)', blur = 18, offsetX = 0, offsetY = 6 } = {}, drawFn) {
+      ctx.save();
+      ctx.shadowColor = color;
+      ctx.shadowBlur = blur;
+      ctx.shadowOffsetX = offsetX;
+      ctx.shadowOffsetY = offsetY;
+      drawFn();
+      ctx.restore();
+    }
+
+    /** Top-edge specular glass highlight strip */
+    drawGlassHighlight(ctx, x, y, w, h, r = 12, alpha = 0.08) {
+      ctx.save();
+      const grad = ctx.createLinearGradient(x, y, x, y + h);
+      grad.addColorStop(0, `rgba(180, 212, 255, ${alpha})`);
+      grad.addColorStop(1, 'rgba(180, 212, 255, 0)');
+      ctx.fillStyle = grad;
+      this.roundRectPath(ctx, x, y, w, h, r);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    /** Reusable Geometric Shape Primitives */
+    drawPolygonShape(ctx, pts, { fill = null, stroke = null, lineWidth = 1.5, dash = null } = {}) {
+      if (!pts || pts.length < 2) return;
+      ctx.save();
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
+        else ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+      ctx.restore();
+    }
+
+    drawCircleShape(ctx, cx, cy, r, { fill = null, stroke = null, lineWidth = 1.4, dash = null } = {}) {
+      ctx.save();
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+      ctx.restore();
+    }
+
+    drawArcShape(ctx, cx, cy, r, a0, a1, { stroke = '#d9aa4c', lineWidth = 1.4, dash = null } = {}) {
+      ctx.save();
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, a0, a1);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    /** 1. Reusable Laboratory Desk Surface */
+    drawLabBackground(ctx, w, h) {
+      const deskGrad = ctx.createRadialGradient(w * 0.5, h * 0.46, 140, w * 0.5, h * 0.5, w * 0.65);
+      deskGrad.addColorStop(0, '#102445');
+      deskGrad.addColorStop(0.54, '#071122');
+      deskGrad.addColorStop(1, '#040811');
+      ctx.fillStyle = deskGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle architectural mat grid on bench surround
+      ctx.save();
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.045)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= w; x += 48) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      }
+      for (let y = 0; y <= h; y += 48) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+      // Subtle bench corner registration crosshairs
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.14)';
+      const marks = [[28, 28], [w - 28, 28], [28, h - 28], [w - 28, h - 28]];
+      for (const [mx, my] of marks) {
+        ctx.beginPath();
+        ctx.moveTo(mx - 10, my); ctx.lineTo(mx + 10, my);
+        ctx.moveTo(mx, my - 10); ctx.lineTo(mx, my + 10);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Decorative drafting triangle set-square silhouette in bottom-left bench corner
+      this.drawPolygonShape(ctx, [
+        { x: 18, y: h - 18 }, { x: 108, y: h - 18 }, { x: 18, y: h - 108 }
+      ], { fill: 'rgba(79, 209, 197, 0.035)', stroke: 'rgba(79, 209, 197, 0.16)', lineWidth: 1.2 });
+      this.drawPolygonShape(ctx, [
+        { x: 34, y: h - 34 }, { x: 76, y: h - 34 }, { x: 34, y: h - 76 }
+      ], { stroke: 'rgba(228, 185, 92, 0.14)', lineWidth: 1 });
+
+      // Decorative engraved bench plaque on top-left corner margin
+      ctx.save();
+      ctx.fillStyle = 'rgba(228, 185, 92, 0.34)';
+      ctx.font = '600 9.5px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('LAB BENCH · A-04', 22, 48);
+      ctx.fillStyle = 'rgba(79, 209, 197, 0.28)';
+      ctx.fillText('SCALE 1 : 72 PX', 22, 62);
+      ctx.restore();
+    }
+
+    /** 2. Reusable Precision Measurement Board */
+    drawMeasurementBoard(ctx, x, y, w, h) {
+      this.withDropShadow(ctx, { color: 'rgba(0, 3, 12, 0.78)', blur: 42, offsetY: 14 }, () => {
+        const matGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+        matGrad.addColorStop(0, '#0d1e3a');
+        matGrad.addColorStop(0.5, '#091529');
+        matGrad.addColorStop(1, '#061020');
+        ctx.fillStyle = matGrad;
+        this.roundRectPath(ctx, x, y, w, h, 18);
+        ctx.fill();
+      });
+
+      this.drawGlassHighlight(ctx, x + 2, y + 2, w - 4, 130, 16, 0.075);
+
+      // Brushed gold outer bezel + subtle cyan inner seal
+      ctx.save();
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.62)';
+      ctx.lineWidth = 2;
+      this.roundRectPath(ctx, x + 3, y + 3, w - 6, h - 6, 16);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.22)';
+      ctx.lineWidth = 1;
+      this.roundRectPath(ctx, x + 9, y + 9, w - 18, h - 18, 12);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    /** 3. Reusable Coordinate Grid & Principal Axes */
+    drawCoordinateGrid(ctx, ox, oy, cols, rows, cell, gridStyle, gridAlpha, subAlpha) {
+      const gw = cols * cell;
+      const gh = rows * cell;
+
+      // Subtle inner glass fill for active drafting zone
+      ctx.save();
+      ctx.fillStyle = 'rgba(4, 10, 22, 0.36)';
+      ctx.fillRect(ox, oy, gw, gh);
+
+      // Fine sub-grid (half-cell divisions)
+      if (subAlpha > 0) {
+        ctx.strokeStyle = `rgba(79, 209, 197, ${subAlpha})`;
+        ctx.lineWidth = 0.8;
+        const half = cell * 0.5;
+        for (let c = 0; c < cols; c++) {
+          const x = ox + c * cell + half;
+          ctx.beginPath(); ctx.moveTo(x, oy); ctx.lineTo(x, oy + gh); ctx.stroke();
+        }
+        for (let r = 0; r < rows; r++) {
+          const y = oy + r * cell + half;
+          ctx.beginPath(); ctx.moveTo(ox, y); ctx.lineTo(ox + gw, y); ctx.stroke();
+        }
+      }
+
+      // Primary integer gridlines
+      ctx.strokeStyle = gridStyle === 'blueprint'
+        ? `rgba(79, 209, 197, ${gridAlpha})`
+        : `rgba(228, 185, 92, ${gridAlpha})`;
+      ctx.lineWidth = 1;
+      for (let c = 0; c <= cols; c++) {
+        const x = ox + c * cell;
+        ctx.beginPath(); ctx.moveTo(x, oy); ctx.lineTo(x, oy + gh); ctx.stroke();
+      }
+      for (let r = 0; r <= rows; r++) {
+        const y = oy + r * cell;
+        ctx.beginPath(); ctx.moveTo(ox, y); ctx.lineTo(ox + gw, y); ctx.stroke();
+      }
+
+      // Crisp border & central reference crosshair axes (x=6, y=4)
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.34)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(ox, oy, gw, gh);
+
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy + gh * 0.5); ctx.lineTo(ox + gw, oy + gh * 0.5);
+      ctx.moveTo(ox + gw * 0.5, oy); ctx.lineTo(ox + gw * 0.5, oy + gh);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Tiny axis direction tags
+      ctx.fillStyle = 'rgba(79, 209, 197, 0.42)';
+      ctx.font = '700 10px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('X+', ox + gw - 6, oy + gh * 0.5 - 8);
+      ctx.textAlign = 'left';
+      ctx.fillText('Y+', ox + gw * 0.5 + 8, oy + gh - 8);
+      ctx.restore();
+    }
+
+    /** 4. Reusable Calibrated Vernier Ruler (top / bottom / left / right) */
+    drawRuler(ctx, x, y, length, thickness, side, units, unitLabel = 'u') {
+      const isHoriz = side === 'top' || side === 'bottom';
+      ctx.save();
+      const rw = isHoriz ? length : thickness;
+      const rh = isHoriz ? thickness : length;
+      const grad = isHoriz
+        ? ctx.createLinearGradient(x, y, x, y + rh)
+        : ctx.createLinearGradient(x, y, x + rw, y);
+      grad.addColorStop(0, 'rgba(18, 34, 62, 0.76)');
+      grad.addColorStop(1, 'rgba(8, 17, 34, 0.88)');
+      ctx.fillStyle = grad;
+      this.roundRectPath(ctx, x, y, rw, rh, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.25)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      const step = length / units;
+      ctx.font = '600 9.5px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let i = 0; i <= units; i++) {
+        ctx.strokeStyle = 'rgba(242, 207, 120, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        if (side === 'top') {
+          const px = x + i * step;
+          ctx.moveTo(px, y + rh); ctx.lineTo(px, y + rh - 8);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(242, 207, 120, 0.82)';
+          ctx.fillText(String(i), px, y + 8);
+        } else if (side === 'bottom') {
+          const px = x + i * step;
+          ctx.moveTo(px, y); ctx.lineTo(px, y + 8);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(79, 209, 197, 0.64)';
+          ctx.fillText(i === units ? `${i}${unitLabel}` : String(i), px, y + rh - 7);
+        } else if (side === 'left') {
+          const py = y + i * step;
+          ctx.moveTo(x + rw, py); ctx.lineTo(x + rw - 8, py);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(242, 207, 120, 0.82)';
+          ctx.fillText(String(i), x + 9, py);
+        } else {
+          const py = y + i * step;
+          ctx.moveTo(x, py); ctx.lineTo(x + 8, py);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(79, 209, 197, 0.64)';
+          ctx.fillText(String(i), x + rw - 9, py);
+        }
+
+        if (i < units) {
+          for (let q = 1; q < 4; q++) {
+            const subLen = q === 2 ? 5.5 : 3.2;
+            ctx.strokeStyle = q === 2 ? 'rgba(228, 185, 92, 0.42)' : 'rgba(79, 209, 197, 0.28)';
+            ctx.lineWidth = 0.8;
+            ctx.beginPath();
+            const frac = (i + q * 0.25) * step;
+            if (side === 'top') {
+              ctx.moveTo(x + frac, y + rh); ctx.lineTo(x + frac, y + rh - subLen);
+            } else if (side === 'bottom') {
+              ctx.moveTo(x + frac, y); ctx.lineTo(x + frac, y + subLen);
+            } else if (side === 'left') {
+              ctx.moveTo(x + rw, y + frac); ctx.lineTo(x + rw - subLen, y + frac);
+            } else {
+              ctx.moveTo(x, y + frac); ctx.lineTo(x + subLen, y + frac);
+            }
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    /** 5. Reusable Scientific Decorations (Protractor, Inscribed Polygons, Compass Rosette & Nameplate) */
+    drawScientificDecorations(ctx, matX, matY, matW, matH) {
+      const cx = Config.ORIGIN_X + Config.GRID_COLS * Config.CELL * 0.5;
+      const cy = Config.ORIGIN_Y + Config.GRID_ROWS * Config.CELL * 0.5;
+
+      // Central engraved metrology compass rosette
+      this.drawCircleShape(ctx, cx, cy, 196, { stroke: 'rgba(228, 185, 92, 0.085)', lineWidth: 1.2 });
+      this.drawCircleShape(ctx, cx, cy, 152, { stroke: 'rgba(79, 209, 197, 0.075)', lineWidth: 1, dash: [5, 7] });
+      ctx.save();
+      ctx.translate(cx, cy);
+      for (let i = 0; i < 36; i++) {
+        const ang = (i * Math.PI) / 18;
+        const rIn = i % 3 === 0 ? 182 : 189;
+        ctx.strokeStyle = i % 3 === 0 ? 'rgba(228, 185, 92, 0.14)' : 'rgba(228, 185, 92, 0.07)';
+        ctx.lineWidth = i % 3 === 0 ? 1.2 : 0.8;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
+        ctx.lineTo(Math.cos(ang) * 196, Math.sin(ang) * 196);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Subtle inscribed regular hexagon blueprint watermark inside the compass ring
+      const hexPts = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 - Math.PI / 6;
+        hexPts.push({ x: cx + Math.cos(a) * 152, y: cy + Math.sin(a) * 152 });
+      }
+      this.drawPolygonShape(ctx, hexPts, { stroke: 'rgba(79, 209, 197, 0.065)', lineWidth: 1, dash: [4, 6] });
+
+      // Subtle golden logarithmic / Fibonacci quarter arcs in top-left drafting zone
+      const ax = Config.ORIGIN_X + 72;
+      const ay = Config.ORIGIN_Y + 72;
+      this.drawArcShape(ctx, ax, ay, 54, 0, Math.PI * 0.5, { stroke: 'rgba(228, 185, 92, 0.09)', lineWidth: 1 });
+      this.drawArcShape(ctx, ax, ay, 34, Math.PI * 0.5, Math.PI, { stroke: 'rgba(228, 185, 92, 0.09)', lineWidth: 1 });
+      this.drawArcShape(ctx, ax, ay, 21, Math.PI, Math.PI * 1.5, { stroke: 'rgba(79, 209, 197, 0.09)', lineWidth: 1 });
+
+      // Engraved Quarter-Protractor Arc in upper-right corner margin of the board
+      this.drawProtractorArc(ctx, Config.ORIGIN_X + Config.GRID_COLS * Config.CELL - 12, Config.ORIGIN_Y + 12, 96);
+
+      // Subtle engraved Instrument Nameplate Plaque along bottom-left bench margin
+      ctx.save();
+      const px = matX;
+      const py = matY + matH + 10;
+      ctx.fillStyle = 'rgba(10, 22, 42, 0.72)';
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.34)';
+      ctx.lineWidth = 1;
+      this.roundRectPath(ctx, px, py, 248, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(242, 207, 120, 0.78)';
+      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText("MP-IV  ·  GREEN'S THEOREM INTEGRATOR", px + 11, py + 11.5);
+      ctx.restore();
+
+      // Subtle Formula Legend Plaque along top-right bench margin
+      ctx.save();
+      const fx = matX + matW - 216;
+      const fy = matY - 30;
+      ctx.fillStyle = 'rgba(10, 22, 42, 0.65)';
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.28)';
+      ctx.lineWidth = 1;
+      this.roundRectPath(ctx, fx, fy, 216, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(174, 242, 234, 0.8)';
+      ctx.font = '600 10px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('A = ½ ∮ (x dy − y dx)', fx + 108, fy + 11.5);
+      ctx.restore();
+    }
+
+    drawProtractorArc(ctx, ox, oy, r) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.14)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, Math.PI * 0.5, Math.PI);
+      ctx.stroke();
+      for (let deg = 90; deg <= 180; deg += 15) {
+        const rad = (deg * Math.PI) / 180;
+        const tLen = deg % 45 === 0 ? 9 : 5;
+        ctx.strokeStyle = deg % 45 === 0 ? 'rgba(228, 185, 92, 0.22)' : 'rgba(79, 209, 197, 0.14)';
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(rad) * (r - tLen), Math.sin(rad) * (r - tLen));
+        ctx.lineTo(Math.cos(rad) * r, Math.sin(rad) * r);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /** 6. Reusable Brass Hex-Socket Screw */
+    drawBrassScrew(ctx, x, y, r = 5) {
+      ctx.save();
+      const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, 0.5, x, y, r);
+      grad.addColorStop(0, '#fff0c2');
+      grad.addColorStop(0.58, '#c9963d');
+      grad.addColorStop(1, '#5d3e14');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(18, 12, 6, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - r * 0.55, y - r * 0.32);
+      ctx.lineTo(x + r * 0.55, y + r * 0.32);
+      ctx.strokeStyle = 'rgba(42, 26, 8, 0.85)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    /** 7. Live Acoustic Oscilloscope Strip (bottom-right bench margin) */
+    drawLiveOscilloscope(ctx, matX, matY, matW, matH) {
+      const w = 188;
+      const h = 24;
+      const x = matX + matW - w;
+      const y = matY + matH + 9;
+      ctx.save();
+      ctx.fillStyle = 'rgba(6, 15, 30, 0.84)';
+      ctx.strokeStyle = this.fx.waveEnergy > 0.08 ? 'rgba(79, 209, 197, 0.6)' : 'rgba(228, 185, 92, 0.28)';
+      ctx.lineWidth = 1;
+      this.roundRectPath(ctx, x, y, w, h, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(x + 8, y + h * 0.5);
+      ctx.lineTo(x + w - 8, y + h * 0.5);
+      ctx.stroke();
+
+      const amp = 2.0 + this.fx.waveEnergy * 6.6;
+      const phase = this.fx.wavePhase;
+      ctx.beginPath();
+      const samples = 44;
+      for (let i = 0; i <= samples; i++) {
+        const u = i / samples;
+        const env = Math.sin(u * Math.PI);
+        const val = (Math.sin(u * Math.PI * 6 - phase) * 0.72 + Math.sin(u * Math.PI * 12 - phase * 1.4) * 0.28) * amp * env;
+        const px = x + 10 + u * (w - 20);
+        const py = y + h * 0.5 + val;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = this.fx.waveEnergy > 0.1 ? '#72f2e4' : 'rgba(79, 209, 197, 0.52)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    /** 8. Live Spirit-Level Bubble Vial (top-left bench margin) */
+    drawSpiritLevel(ctx, matX, matY) {
+      const w = 104;
+      const h = 18;
+      const x = matX;
+      const y = matY - 28;
+      ctx.save();
+      ctx.fillStyle = 'rgba(6, 18, 34, 0.82)';
+      ctx.strokeStyle = 'rgba(228, 185, 92, 0.36)';
+      ctx.lineWidth = 1;
+      this.roundRectPath(ctx, x, y, w, h, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(72, 213, 163, 0.14)';
+      this.roundRectPath(ctx, x + 2, y + 2, w - 4, h - 4, 7);
+      ctx.fill();
+
+      const cx = x + w * 0.5;
+      ctx.strokeStyle = 'rgba(242, 207, 120, 0.45)';
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, y + 2); ctx.lineTo(cx - 10, y + h - 2);
+      ctx.moveTo(cx + 10, y + 2); ctx.lineTo(cx + 10, y + h - 2);
+      ctx.stroke();
+
+      const bx = cx + this.fx.bubbleX * 32;
+      const by = y + h * 0.5;
+      const bg = ctx.createRadialGradient(bx - 2, by - 2, 1, bx, by, 7);
+      bg.addColorStop(0, 'rgba(220, 255, 240, 0.92)');
+      bg.addColorStop(1, 'rgba(72, 213, 163, 0.32)');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.ellipse(bx, by, 9, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    /** 9. Reusable Engineering Dimension Line (with extension ticks, arrows & label) */
+    drawDimensionLine(ctx, ax, ay, bx, by, label, { offset = 16, color = 'rgba(242, 207, 120, 0.84)', bg = 'rgba(7, 17, 34, 0.88)' } = {}) {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.hypot(dx, dy);
+      if (len < 18) return;
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+
+      const x1 = ax + nx * offset;
+      const y1 = ay + ny * offset;
+      const x2 = bx + nx * offset;
+      const y2 = by + ny * offset;
+      const mx = (x1 + x2) * 0.5;
+      const my = (y1 + y2) * 0.5;
+
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.88;
+
+      ctx.beginPath();
+      ctx.moveTo(ax + nx * 4, ay + ny * 4);
+      ctx.lineTo(x1 + nx * 4, y1 + ny * 4);
+      ctx.moveTo(bx + nx * 4, by + ny * 4);
+      ctx.lineTo(x2 + nx * 4, y2 + ny * 4);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      const drawArrow = (px, py, dirX, dirY) => {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + dirX * 6 - dirY * 2.5, py + dirY * 6 + dirX * 2.5);
+        ctx.lineTo(px + dirX * 6 + dirY * 2.5, py + dirY * 6 - dirX * 2.5);
+        ctx.closePath();
+        ctx.fill();
+      };
+      drawArrow(x1, y1, ux, uy);
+      drawArrow(x2, y2, -ux, -uy);
+
+      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+      const tw = ctx.measureText(label).width + 10;
+      ctx.fillStyle = bg;
+      this.roundRectPath(ctx, mx - tw * 0.5, my - 7.5, tw, 15, 7);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, mx, my + 0.5);
+      ctx.restore();
+    }
+
+    /** 10. Reusable Corner Angle Arc Callout */
+    drawAngleArc(ctx, vx, vy, ax, ay, bx, by, radius = 22) {
+      const a1 = Math.atan2(ay - vy, ax - vx);
+      const a2 = Math.atan2(by - vy, bx - vx);
+      let diff = a2 - a1;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const deg = Math.round(Math.abs(diff) * (180 / Math.PI));
+      if (deg < 5 || deg > 175) return;
+
+      const start = diff >= 0 ? a1 : a2;
+      const end = diff >= 0 ? a2 : a1;
+      const mid = (start + end) * 0.5;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(79, 209, 197, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(vx, vy, radius, start, end);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(162, 245, 236, 0.92)';
+      ctx.font = '700 9.5px ui-monospace, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${deg}°`, vx + Math.cos(mid) * (radius + 14), vy + Math.sin(mid) * (radius + 14));
+      ctx.restore();
+    }
+
+    /** Live Engineering Measurement Lines on Active Trace & Hovered Preview Edge */
+    renderLiveMeasurements(ctx) {
+      const st = this.state;
+      const pts = st.vertices;
+      if (pts.length === 0) return;
+
+      if (pts.length >= 2 && pts.length <= 12) {
+        const count = st.closed ? pts.length : pts.length - 1;
+        for (let i = 0; i < count; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          const d = MathUtil.dist(a.x, a.y, b.x, b.y);
+          if (d >= 1.4) {
+            const wa = gridToWorld(a.x, a.y);
+            const wb = gridToWorld(b.x, b.y);
+            const lbl = Math.abs(d - Math.round(d)) < 0.01 ? `${Math.round(d)}u` : `${d.toFixed(1)}u`;
+            this.drawDimensionLine(ctx, wa.x, wa.y, wb.x, wb.y, lbl, {
+              offset: 17,
+              color: st.closed ? 'rgba(114, 242, 204, 0.78)' : 'rgba(242, 207, 120, 0.65)',
+              bg: 'rgba(6, 15, 30, 0.84)'
+            });
+          }
+        }
+      }
+
+      if (!st.closed && st.hoverPeg) {
+        const last = pts[pts.length - 1];
+        if (last.x !== st.hoverPeg.x || last.y !== st.hoverPeg.y) {
+          const wa = gridToWorld(last.x, last.y);
+          const wb = gridToWorld(st.hoverPeg.x, st.hoverPeg.y);
+          const d = MathUtil.dist(last.x, last.y, st.hoverPeg.x, st.hoverPeg.y);
+          const lbl = Math.abs(d - Math.round(d)) < 0.01 ? `${Math.round(d)}.0 u` : `${d.toFixed(2)} u`;
+          this.drawDimensionLine(ctx, wa.x, wa.y, wb.x, wb.y, lbl, {
+            offset: -20,
+            color: st.hoverStatus.ok ? 'rgba(79, 209, 197, 0.92)' : 'rgba(255, 134, 114, 0.95)',
+            bg: 'rgba(6, 15, 30, 0.92)'
+          });
+
+          if (pts.length >= 2) {
+            const prev = pts[pts.length - 2];
+            const wp = gridToWorld(prev.x, prev.y);
+            this.drawAngleArc(ctx, wa.x, wa.y, wp.x, wp.y, wb.x, wb.y, 24);
+          }
+        }
+      }
     }
 
     resize() {
@@ -2141,8 +2653,16 @@
       if (isMenuBg && ambientDemo) {
         this.renderAmbientDemo(ctx, time, ambientDemo);
       } else {
-        // 1. Cached Dark-Navy Optical Plate
+        // 1. Cached Dark-Navy Optical Plate, Rulers, Grids & Scientific Decor
         ctx.drawImage(this.textures.board, 0, 0);
+
+        // 1b. Live Reacting Bench Instruments (Oscilloscope Wave & Spirit-Level Bubble)
+        const matX = Config.ORIGIN_X - 48;
+        const matY = Config.ORIGIN_Y - 42;
+        const matW = Config.GRID_COLS * Config.CELL + 96;
+        const matH = Config.GRID_ROWS * Config.CELL + 84;
+        this.drawLiveOscilloscope(ctx, matX, matY, matW, matH);
+        this.drawSpiritLevel(ctx, matX, matY);
 
         // 2. Planimeter Reachability Annulus & Inner Dead Zone (respects Settings toggle)
         if (this.state.save.showGuides !== false) {
@@ -2161,8 +2681,9 @@
         // 6. Rosewood Marimba Bars (with nodal pins & damped vibration!)
         this.renderMarimbaBars(ctx, time);
 
-        // 7. Traced Loop Edges & Closing Preview Line
+        // 7. Traced Loop Edges, Closing Preview Line & Live Dimension Callouts
         this.renderLoopPath(ctx, time);
+        this.renderLiveMeasurements(ctx);
 
         // 8. Expanding Ripple Rings & Sparkles
         this.renderFX(ctx);
@@ -2774,13 +3295,18 @@
         ctx.arc(w.x, w.y, 7, 0, Math.PI * 2);
         ctx.fill();
 
-        // Socket letter label beside it
+        // Socket letter label beside it (stays safely inside viewport margins)
         ctx.fillStyle = '#fff0c8';
-        ctx.font = '700 11px ui-monospace, Consolas, monospace';
+        ctx.font = '700 10.5px ui-monospace, Consolas, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const labelY = p.y > Config.GRID_ROWS ? w.y + 27 : w.y - 27;
-        ctx.fillText(`POLE ${p.id}`, w.x, labelY);
+        if (w.y + 27 > Config.WORLD_H - 12) {
+          ctx.textAlign = 'left';
+          ctx.fillText(`POLE ${p.id}`, w.x + 25, w.y);
+        } else {
+          const labelY = p.y > Config.GRID_ROWS ? w.y + 26 : w.y - 26;
+          ctx.fillText(`POLE ${p.id}`, w.x, labelY);
+        }
         ctx.restore();
       }
     }
@@ -3360,6 +3886,9 @@
       if (this.state.mode !== 'PAUSED') {
         this.state.update(dt);
         this.fx.update(dt);
+        // Feed gentle pointer lateral tilt + shake into the live spirit-level bubble
+        const tilt = ((this.state.tracerGrid.x - 6) / 6) * 0.42 + this.fx.getShakeOffset().x * 0.14;
+        this.fx.updateSpiritLevel(dt, tilt);
       }
 
       const ambient = (
